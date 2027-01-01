@@ -231,7 +231,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 02 — Система определит категорию.
 03 — Получите ссылки на поисковые ресурсы.
 
-COMMANDS
+КОМАНДЫ
 
 /start — Запуск
 /help — Помощь
@@ -246,7 +246,7 @@ async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"""Telegram Search Bot {VERSION}
 
-О
+ОБО МНЕ
 
 Поиск должен быть быстрым.
 Интерфейс — простым.
@@ -278,7 +278,7 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 Версия: {VERSION}
 Статус: Online
 Поисковая система: Активная
-Категории: {len(CATEGORIES)}
+Категории: {len(КАТЕГОРИИ)}
 
 Система работает."""
     )
