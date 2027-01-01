@@ -32,7 +32,7 @@ app = Flask(__name__)
 
 @app.route("/")
 def home():
-    return "Smart Search Bot 3.2 is online"
+    return "Smart Search Bot is online"
 
 
 def run_flask():
@@ -180,7 +180,6 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not ADMIN_ID:
         await update.message.reply_text(
-            "Smart Search Bot\n\n"
             "Конфигурация не завершена.\n\n"
             "Администратор не назначен.\n"
             "Для активации доступа укажите ADMIN_ID "
@@ -191,7 +190,6 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not user or str(user.id) != ADMIN_ID:
         await update.message.reply_text(
-            "Smart Search Bot\n\n"
             "Доступ ограничен.\n\n"
             "Эта функция доступна только администратору.\n\n"
             "Для получения доступа свяжитесь с администратором проекта.\n\n"
@@ -200,9 +198,8 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     await update.message.reply_text(
-        "Smart Search Bot\n\n"
         "ADMIN PANEL\n\n"
-        "Статус: ONLINE\n"
+        "Статус: 🟢\n"
         "Система: активна\n"
         "Режим: Smart Search\n"
         "Доступ: подтверждён\n\n"
@@ -224,7 +221,6 @@ async def set_bot_commands(application: Application):
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Smart Search Bot\n\n"
         "Поиск начинается с запроса.\n\n"
         "Просто отправь сообщение.\n"
         "Я определю его тему и подберу подходящие поисковые ресурсы.\n\n"
