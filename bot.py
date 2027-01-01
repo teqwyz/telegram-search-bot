@@ -20,7 +20,7 @@ from telegram.ext import (
 # SETTINGS
 # =====================
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_ID = os.getenv("ADMIN_ID")
+ADMIN_ID = os.getenv("ADMIN_ID", "").strip()
 PORT = int(os.getenv("PORT", "10000"))
 
 
