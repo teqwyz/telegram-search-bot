@@ -273,14 +273,15 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text(
         f"""TELEGRAM SEARCH BOT
-АДМИНКА
+        
+ADMINISTRATION
 
-Версия: {VERSION}
-Статус: Online
-Поисковая система: Активная
-Категории: {len(CATEGORIES)}
+Version: {VERSION}
+Status: Online
+Search engine: Active
+Categories: {len(CATEGORIES)}
 
-Система работает."""
+System operational."""
     )
 
 
