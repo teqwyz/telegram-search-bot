@@ -2,12 +2,11 @@
 import os
 import re
 import threading
-from html import escape
 from urllib.parse import quote_plus
 
 from flask import Flask
 from telegram import Update, BotCommand
-from telegram.constants import ParseMode, ChatType
+from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -17,296 +16,334 @@ from telegram.ext import (
 )
 
 
-# =====================
+# =========================
 # SETTINGS
-# =====================
+# =========================
+
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = os.getenv("ADMIN_ID", "").strip()
 PORT = int(os.getenv("PORT", "10000"))
-BOT_USERNAME = "tgsearchbot_ai"
+
+VERSION = "3.3"
 
 
-# =====================
-# RENDER HEALTH CHECK
-# =====================
+# =========================
+# FLASK SERVER
+# =========================
+
 app = Flask(__name__)
 
 
 @app.route("/")
 def home():
-    return "Telegram Search Bot 3.2 is online"
+    return f"Telegram Search Bot {VERSION} is online"
 
 
 def run_flask():
-    app.run(
-        host="0.0.0.0",
-        port=PORT,
-        debug=False,
-        use_reloader=False,
-    )
+    app.run(host="0.0.0.0", port=PORT)
 
 
-# =====================
-# SMART SEARCH
-# =====================
+# =========================
+# SEARCH CATEGORIES
+# =========================
+
 CATEGORIES = {
     "🎵 Музыка": [
-        "песня", "песни", "трек", "музыка", "альбом", "слушать",
-        "spotify", "mp3", "исполнитель", "дискография",
+        "песня", "песни", "трек", "треклист", "музыка",
+        "альбом", "слушать", "исполнитель", "группа",
+        "дискография", "текст песни", "lyrics", "song",
+        "songs", "album", "music", "spotify",
+        "яндекс музыка", "apple music", "soundcloud", "mp3",
     ],
+
     "🎬 Видео": [
-        "видео", "ютуб", "youtube", "фильм", "фильмы", "кино",
-        "сериал", "серия", "трейлер",
+        "видео", "ютуб", "youtube", "фильм", "фильмы",
+        "кино", "сериал", "серия", "трейлер", "смотреть",
+        "видеоклип", "video", "movie", "movies", "series",
+        "trailer", "vk видео", "rutube",
     ],
+
     "🛒 Товары": [
-        "купить", "цена", "стоимость", "заказать", "товар", "магазин",
-        "сколько стоит", "ozon", "wildberries",
+        "купить", "цена", "стоимость", "заказать",
+        "товар", "магазин", "сколько стоит", "где купить",
+        "сравнить цены", "отзывы", "ozon",
+        "wildberries", "wb", "marketplace", "куплю",
     ],
+
     "📚 Знания": [
-        "кто такой", "кто такая", "что такое", "биография",
-        "определение", "значение слова", "энциклопедия",
+        "кто такой", "кто такая", "кто такие",
+        "что такое", "биография", "определение",
+        "значение слова", "энциклопедия", "почему",
+        "как работает", "как устроен", "объясни",
+        "история", "факты о", "when", "why",
+        "what is", "who is",
     ],
+
     "🗺 Карты": [
-        "где находится", "адрес", "рядом", "как добраться",
-        "карта", "маршрут", "местоположение",
+        "где находится", "адрес", "рядом",
+        "как добраться", "карта", "маршрут",
+        "местоположение", "построить маршрут",
+        "на карте", "расстояние до", "coordinates",
+        "google maps", "яндекс карты",
     ],
+
     "📰 Новости": [
         "новости", "события", "сейчас", "сегодня",
         "последние события", "что произошло",
+        "последние новости", "свежие новости",
+        "новости сегодня", "обновления",
+        "latest news", "breaking news",
     ],
 }
 
 
-def smart_detect(query: str) -> list[str]:
-    normalized = query.casefold().strip()
-    detected = []
+# =========================
+# KEYWORD DETECTION
+# =========================
+
+def contains_keyword(text, keyword):
+    text = text.lower().strip()
+    keyword = keyword.lower().strip()
+
+    if " " in keyword:
+        return keyword in text
+
+    pattern = rf"(?<!\w){re.escape(keyword)}(?!\w)"
+    return bool(re.search(pattern, text))
+
+
+def smart_detect(query):
+    query = query.lower()
+    scores = {}
 
     for category, keywords in CATEGORIES.items():
+        score = 0
+
         for keyword in keywords:
-            if " " in keyword:
-                matched = keyword in normalized
-            else:
-                matched = (
-                    re.search(
-                        rf"(?<!\w){re.escape(keyword)}(?!\w)",
-                        normalized,
-                    ) is not None
-                    or keyword in normalized
-                )
+            if contains_keyword(query, keyword):
+                if " " in keyword:
+                    score += 2
+                else:
+                    score += 1
 
-            if matched:
-                detected.append(category)
-                break
+        if score > 0:
+            scores[category] = score
 
-    return detected
+    return sorted(
+        scores,
+        key=lambda category: scores[category],
+        reverse=True,
+    )
 
 
-def build_search_results(query: str, detected: list[str]) -> str:
-    q = quote_plus(query)
+# =========================
+# SEARCH LINKS
+# =========================
 
-    results = [
-        ("Google", f"https://www.google.com/search?q={q}"),
-        ("Яндекс", f"https://yandex.ru/search/?text={q}"),
-        ("Bing", f"https://www.bing.com/search?q={q}"),
-    ]
+def build_search_results(query, detected):
+    encoded = quote_plus(query)
 
-    service_links = {
+    search_engines = {
         "🎵 Музыка": [
-            ("Яндекс Музыка", f"https://music.yandex.ru/search?text={q}"),
-            ("Spotify", f"https://open.spotify.com/search/{q}"),
+            ("Яндекс Музыка", f"https://music.yandex.ru/search?text={encoded}"),
+            ("Spotify", f"https://open.spotify.com/search/{encoded}"),
+            ("YouTube", f"https://www.youtube.com/results?search_query={encoded}"),
         ],
+
         "🎬 Видео": [
-            ("YouTube", f"https://www.youtube.com/results?search_query={q}"),
-            ("VK Видео", f"https://vk.com/video?q={q}"),
+            ("YouTube", f"https://www.youtube.com/results?search_query={encoded}"),
+            ("VK Видео", f"https://vk.com/video?q={encoded}"),
+            ("Rutube", f"https://rutube.ru/search/?query={encoded}"),
         ],
+
         "🛒 Товары": [
-            ("Ozon", f"https://www.ozon.ru/search/?text={q}"),
-            ("Wildberries", f"https://www.wildberries.ru/catalog/0/search.aspx?search={q}"),
+            ("Ozon", f"https://www.ozon.ru/search/?text={encoded}"),
+            ("Wildberries", f"https://www.wildberries.ru/catalog/0/search.aspx?search={encoded}"),
+            ("Яндекс Маркет", f"https://market.yandex.ru/search?text={encoded}"),
         ],
+
         "📚 Знания": [
-            ("Википедия", f"https://ru.wikipedia.org/w/index.php?search={q}"),
+            ("Wikipedia", f"https://ru.wikipedia.org/w/index.php?search={encoded}"),
+            ("Google", f"https://www.google.com/search?q={encoded}"),
         ],
+
         "🗺 Карты": [
-            ("Яндекс Карты", f"https://yandex.ru/maps/?text={q}"),
-            ("Google Maps", f"https://www.google.com/maps/search/?api=1&query={q}"),
+            ("Яндекс Карты", f"https://yandex.ru/maps/?text={encoded}"),
+            ("Google Maps", f"https://www.google.com/maps/search/?api=1&query={encoded}"),
         ],
+
         "📰 Новости": [
-            ("Google News", f"https://news.google.com/search?q={q}"),
-            ("Яндекс Новости", f"https://yandex.ru/news/search?text={q}"),
+            ("Google Новости", f"https://news.google.com/search?q={encoded}"),
+            ("Яндекс Новости", f"https://yandex.ru/news/search?text={encoded}"),
         ],
     }
 
+    results = []
+    used_urls = set()
+
     for category in detected:
-        results.extend(service_links.get(category, []))
+        for name, url in search_engines.get(category, []):
+            if url not in used_urls:
+                results.append((name, url))
+                used_urls.add(url)
 
-    unique_results = []
-    seen_urls = set()
-
-    for name, url in results:
-        if url not in seen_urls:
-            unique_results.append((name, url))
-            seen_urls.add(url)
-
-    lines = [
-        f'<a href="{url}">{escape(name)}</a>'
-        for name, url in unique_results
+    general_search = [
+        ("Google", f"https://www.google.com/search?q={encoded}"),
+        ("Яндекс", f"https://yandex.ru/search/?text={encoded}"),
+        ("Bing", f"https://www.bing.com/search?q={encoded}"),
     ]
 
-    return "\n".join(f"• {line}" for line in lines)
+    for name, url in general_search:
+        if url not in used_urls:
+            results.append((name, url))
+            used_urls.add(url)
+
+    return results
 
 
-# =====================
+# =========================
 # COMMANDS
-# =====================
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.message:
-        await update.message.reply_text(
-            "Привет, Telegram Search Bot.\n\n"
-            "Так как поиск информации не должен быть сложным,\n\n"
-            "отправляй мне любой запрос — а я определю его категорию "
-            "и подберу подходящие поисковые ресурсы.\n\n"
-            "Музыка, технологии, новости, товары или знания — "
-            "всё начинается с одного сообщения.\n\n"
-            "Без меню. Без кнопок. Без лишнего.\n\n"
-            "Только поиск."
-        )
+# =========================
 
+async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        f"""Telegram Search Bot {VERSION}
 
-async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.message:
-        await update.message.reply_text(
-            "Telegram Search Bot - это я\n\n"
-            "Инструмент для быстрого поиска информации.\n\n"
-            "Я могу анализировать запрос, определять его категорию "
-            "и подбирать подходящие поисковые ресурсы.\n\n"
-            "Например: музыка, видео, технологии, товары, знания или новости.\n\n"
-            "Никаких лишних функций. Только поиск."
-        )
+Привет.
+
+Так как поиск информации не должен быть сложным,
+
+отправь любой запрос — а я определю его категорию и подберу подходящие поисковые ресурсы.
+
+Музыка, технологии, новости, товары или знания — всё начинается с одного сообщения.
+
+Без меню. Без кнопок. Без лишнего.
+
+Только поиск."""
+    )
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.message:
-        await update.message.reply_text(
-            "Поиск начинается с запроса.\n\n"
-            "Просто отправь сообщение.\n"
-            "Я определю его тему и подберу подходящие поисковые ресурсы.\n\n"
-            "В группах упомяни @tgsearchbot_ai и добавь запрос.\n\n"
-            "Никаких лишних действий.\n"
-            "Только информация.\n\n"
-            "/start — запуск\n"
-            "/help — помощь\n"
-            "/about — о проекте\n"
-            "/admin — панель администратора"
-        )
+    await update.message.reply_text(
+        f"""Telegram Search Bot {VERSION}
+
+Как пользоваться:
+
+Просто отправь мне поисковый запрос.
+
+Я определю его категорию и подберу подходящие поисковые ресурсы.
+
+Доступные команды:
+
+/start — запуск бота
+/help — помощь
+/about — информация о проекте
+/admin — панель администратора"""
+    )
+
+
+async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        f"""Telegram Search Bot {VERSION}
+
+Инструмент для быстрого поиска информации.
+
+Бот анализирует запрос, определяет его категорию и подбирает подходящие поисковые ресурсы.
+
+Музыка, видео, технологии, товары, знания и новости.
+
+Никаких лишних функций. Только поиск."""
+    )
 
 
 async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
 
     if not ADMIN_ID:
-        if update.message:
-            await update.message.reply_text(
-                "Telegram Search Bot 3.2\n\n"
-                "Конфигурация не завершена.\n\n"
-                "Администратор не назначен.\n"
-                "Для активации доступа укажите ADMIN_ID "
-                "в переменных окружения Render.\n\n"
-                "Система ожидает настройки."
-            )
+        await update.message.reply_text(
+            "ADMIN_ID не настроен в переменных окружения."
+        )
         return
 
     if not user or str(user.id) != ADMIN_ID:
-        if update.message:
-            await update.message.reply_text(
-                "Telegram Search Bot 3.2\n\n"
-                "Доступ ограничен.\n\n"
-                "Эта функция доступна только администратору.\n\n"
-                "Для получения доступа свяжитесь с администратором проекта.\n\n"
-                "Без исключений."
-            )
+        await update.message.reply_text("Доступ запрещён.")
         return
 
-    if update.message:
-        await update.message.reply_text(
-            "Telegram Search Bot 3.2\n\n"
-            "ADMIN PANEL\n\n"
-            "Статус: ONLINE\n"
-            "Система: активна\n"
-            "Режим: Smart Search\n"
-            "Доступ: подтверждён\n\n"
-            "Все процессы работают штатно.\n\n"
-            "Контроль. Точность. Информация."
-        )
+    await update.message.reply_text(
+        f"""Telegram Search Bot {VERSION}
+
+ADMIN PANEL
+
+Статус: Online
+Версия: {VERSION}
+Поисковая система: Active
+Категории: {len(CATEGORIES)}
+"""
+    )
 
 
-# =====================
-# BOT COMMAND MENU
-# =====================
+# =========================
+# SEARCH HANDLER
+# =========================
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message or not update.message.text:
+        return
+
+    query = update.message.text.strip()
+
+    if not query:
+        return
+
+    detected = smart_detect(query)
+    results = build_search_results(query, detected)
+
+    if detected:
+        categories_text = " · ".join(detected)
+    else:
+        categories_text = "🔎 Общий поиск"
+
+    response = (
+        f"🔎 <b>Результаты поиска</b>\n\n"
+        f"<b>Запрос:</b> {query}\n"
+        f"<b>Категория:</b> {categories_text}\n\n"
+    )
+
+    for name, url in results:
+        response += f'• <a href="{url}">{name}</a>\n'
+
+    response += "\n<i>Telegram Search Bot</i>"
+
+    await update.message.reply_text(
+        response,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+
+
+# =========================
+# BOT COMMANDS MENU
+# =========================
+
 async def set_bot_commands(application: Application):
     await application.bot.delete_my_commands()
 
     await application.bot.set_my_commands([
         BotCommand("start", "Запустить бота"),
         BotCommand("help", "Помощь"),
-        BotCommand("about", "О боте"),
+        BotCommand("about", "О проекте"),
         BotCommand("admin", "Панель администратора"),
     ])
 
 
-# =====================
-# QUERY HANDLER
-# =====================
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    message = update.message
+# =========================
+# MAIN
+# =========================
 
-    if not message or not message.text:
-        return
-
-    query = message.text.strip()
-
-    # In groups, respond only when explicitly mentioned.
-    if message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
-        mention_pattern = rf"(?i)@{re.escape(BOT_USERNAME)}\b"
-
-        if not re.search(mention_pattern, query):
-            return
-
-        query = re.sub(mention_pattern, " ", query)
-        query = re.sub(r"\s+", " ", query).strip()
-
-    if not query:
-        await message.reply_text(
-            "Напиши запрос после @tgsearchbot_ai."
-        )
-        return
-
-    detected = smart_detect(query)
-
-    if detected:
-        description = "🧠 Определённая тема: " + ", ".join(detected)
-    else:
-        description = "🧠 Использую универсальный поиск."
-
-    links = build_search_results(query, detected)
-
-    await message.reply_text(
-        f"{description}\n\n🔍 Запрос: {escape(query)}\n\n{links}",
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
-    )
-
-
-async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
-    print("BOT ERROR:", repr(context.error))
-
-
-# =====================
-# START BOT
-# =====================
-def run():
+def main():
     if not BOT_TOKEN:
         raise RuntimeError(
-            "BOT_TOKEN отсутствует в переменных окружения Render"
+            "BOT_TOKEN не найден. Добавь токен в переменные окружения."
         )
 
     threading.Thread(
@@ -321,10 +358,21 @@ def run():
         .build()
     )
 
-    application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("help", help_command))
-    application.add_handler(CommandHandler("about", about_command))
-    application.add_handler(CommandHandler("admin", admin_command))
+    application.add_handler(
+        CommandHandler("start", start_command)
+    )
+
+    application.add_handler(
+        CommandHandler("help", help_command)
+    )
+
+    application.add_handler(
+        CommandHandler("about", about_command)
+    )
+
+    application.add_handler(
+        CommandHandler("admin", admin_command)
+    )
 
     application.add_handler(
         MessageHandler(
@@ -333,12 +381,10 @@ def run():
         )
     )
 
-    application.add_error_handler(error_handler)
+    print(f"Telegram Search Bot {VERSION} STARTED")
 
-    print("Telegram Search Bot 3.2 STARTED")
-
-    application.run_polling(drop_pending_updates=True)
+    application.run_polling()
 
 
 if __name__ == "__main__":
-    run()
+    main()
