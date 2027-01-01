@@ -401,6 +401,70 @@ MODE_NAMES = {
     "📰 Новости"
 
 }
+# =====================
+# MINI MODE
+# =====================
+
+def mini_search_buttons(text):
+    q = encode(text)
+
+    detected = set(smart_detect(text))
+
+    priority = [
+        "music",
+        "video",
+        "shop",
+        "wiki",
+        "maps",
+        "news"
+    ]
+
+    mode = next(
+        (item for item in priority if item in detected),
+        "web"
+    )
+
+    links = {
+        "web": (
+            "🔎 Открыть поиск",
+            f"https://www.google.com/search?q={q}"
+        ),
+        "music": (
+            "🎵 Найти музыку",
+            f"https://music.yandex.ru/search?text={q}"
+        ),
+        "video": (
+            "▶ Найти видео",
+            f"https://www.youtube.com/results?search_query={q}"
+        ),
+        "shop": (
+            "🛒 Найти товар",
+            f"https://www.ozon.ru/search/?text={q}"
+        ),
+        "wiki": (
+            "📚 Открыть Википедию",
+            f"https://ru.wikipedia.org/wiki/{q}"
+        ),
+        "maps": (
+            "🗺 Открыть карты",
+            f"https://yandex.ru/maps/?text={q}"
+        ),
+        "news": (
+            "📰 Найти новости",
+            f"https://news.google.com/search?q={q}"
+        )
+    }
+
+    label, url = links[mode]
+
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(label, url=url)],
+        [InlineKeyboardButton(
+            "☰ Обычное меню",
+            callback_data="menu"
+        )]
+    ])
+    
 
 # =====================
 # START
@@ -476,6 +540,8 @@ async def help_command(
         "/about — информация\n"
         "/history — история поиска\n"
         "/news — новости\n"
+        "/mini — мини-режим\n"
+        "/menu — обычное меню\n"
         "/admin — админ панель\n\n"
 
         "Inline режим:\n"
@@ -603,6 +669,41 @@ async def history_command(
 
 
 async def news_command(
+    # =====================
+# MINI COMMAND
+# =====================
+
+async def mini_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+    user = update.effective_user
+
+    add_user(user)
+    modes[user.id] = "mini"
+
+    await update.message.reply_text(
+        "⚡ Мини-режим включён!\n\n"
+        "Теперь поиск будет показывать "
+        "короткие результаты.\n\n"
+        "/menu — обычное меню."
+    )
+
+
+async def menu_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+    user = update.effective_user
+
+    add_user(user)
+    modes[user.id] = "web"
+
+    await update.message.reply_text(
+        "🤖 Обычный режим включён!",
+        reply_markup=main_menu()
+    )
+    
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
 ):
@@ -1410,6 +1511,20 @@ async def message(
 
         )
 
+            # =====================
+# MINI MODE
+# =====================
+
+if mode == "mini":
+
+    await update.message.reply_text(
+        "⚡ Короткий результат:",
+        reply_markup=mini_search_buttons(text)
+    )
+
+    return
+
+    
 # =====================
 # INLINE MODE 2.4
 # =====================
@@ -1923,6 +2038,20 @@ def run():
         )
 
     )
+
+    application.add_handler(
+    CommandHandler(
+        "mini",
+        mini_command
+    )
+)
+
+application.add_handler(
+    CommandHandler(
+        "menu",
+        menu_command
+    )
+)
 
 
 
