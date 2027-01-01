@@ -152,7 +152,6 @@ def build_search_results(query: str, detected: list[str]) -> str:
 # =====================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Smart Search Bot\n\n"
         "Привет, я - Smart Search Bot\n\n"
         "Так как поиск информации не должен быть сложным "
         "отправляй мне любой запрос — я определю его категорию "
