@@ -36,7 +36,7 @@ app = Flask(__name__)
 
 @app.route("/")
 def home():
-    return f"Telegram Search Bot {VERSION} is online"
+    return f"Telegram Search Bot {2} is online"
 
 
 def run_flask():
@@ -207,7 +207,6 @@ def build_search_results(query, detected):
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        f"""Telegram Search Bot {VERSION}
 
 Привет.
 
@@ -225,7 +224,6 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        f"""Telegram Search Bot {VERSION}
 
 Как пользоваться:
 
@@ -244,7 +242,6 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        f"""Telegram Search Bot {VERSION}
 
 Инструмент для быстрого поиска информации.
 
@@ -275,7 +272,7 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 ADMIN PANEL
 
 Статус: Online
-Версия: {VERSION}
+Версия: {2}
 Поисковая система: Active
 Категории: {len(CATEGORIES)}
 """
