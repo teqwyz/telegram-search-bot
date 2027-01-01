@@ -36,12 +36,7 @@ def home():
 
 
 def run_flask():
-    app.run(
-        host="0.0.0.0",
-        port=PORT,
-        debug=False,
-        use_reloader=False,
-    )
+    app.run(host="0.0.0.0", port=PORT, debug=False, use_reloader=False)
 
 
 # =====================
@@ -76,10 +71,8 @@ CATEGORIES = {
 
 
 def smart_detect(query: str) -> list[str]:
-    """Detect all relevant search categories in a user's query."""
     normalized = query.casefold().strip()
     detected = []
-
     for category, keywords in CATEGORIES.items():
         for keyword in keywords:
             if " " in keyword:
@@ -93,19 +86,16 @@ def smart_detect(query: str) -> list[str]:
             if matched:
                 detected.append(category)
                 break
-
     return detected
 
 
 def build_search_results(query: str, detected: list[str]) -> str:
-    """Build a plain-text message with clickable links instead of buttons."""
     q = quote_plus(query)
     results = [
         ("Google", f"https://www.google.com/search?q={q}"),
         ("Яндекс", f"https://yandex.ru/search/?text={q}"),
         ("Bing", f"https://www.bing.com/search?q={q}"),
     ]
-
     service_links = {
         "🎵 Музыка": [
             ("Яндекс Музыка", f"https://music.yandex.ru/search?text={q}"),
@@ -131,13 +121,10 @@ def build_search_results(query: str, detected: list[str]) -> str:
             ("Яндекс Новости", f"https://yandex.ru/news/search?text={q}"),
         ],
     }
-
     for category in detected:
         results.extend(service_links.get(category, []))
 
-    # Remove duplicate links while preserving their original order.
-    unique_results = []
-    seen_urls = set()
+    unique_results, seen_urls = [], set()
     for name, url in results:
         if url not in seen_urls:
             unique_results.append((name, url))
@@ -145,6 +132,17 @@ def build_search_results(query: str, detected: list[str]) -> str:
 
     lines = [f'<a href="{url}">{escape(name)}</a>' for name, url in unique_results]
     return "\n".join(f"• {line}" for line in lines)
+
+
+def make_reply(query: str) -> str:
+    """Общая логика формирования ответа для личных сообщений и Guest Mode."""
+    detected = smart_detect(query)
+    if detected:
+        description = "🧠 Определённая тема: " + ", ".join(detected)
+    else:
+        description = "🧠 Использую универсальный поиск."
+    links = build_search_results(query, detected)
+    return f"{description}\n\n🔍 Запрос: {escape(query)}\n\n{links}"
 
 
 # =====================
@@ -207,17 +205,6 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def set_bot_commands(application: Application):
-    # Clear the previous default command menu, then publish only these commands.
-    await application.bot.delete_my_commands()
-    await application.bot.set_my_commands([
-        BotCommand("start", "Запустить бота"),
-        BotCommand("help", "Помощь"),
-        BotCommand("about", "О боте"),
-        BotCommand("admin", "Панель администратора"),
-    ])
-
-
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Поиск начинается с запроса.\n\n"
@@ -233,28 +220,69 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # =====================
-# QUERY HANDLER
+# PRIVATE CHAT HANDLER
 # =====================
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
         return
-
     query = update.message.text.strip()
     if not query:
         return
 
-    detected = smart_detect(query)
-    if detected:
-        description = "🧠 Определённая тема: " + ", ".join(detected)
-    else:
-        description = "🧠 Использую универсальный поиск."
-
-    links = build_search_results(query, detected)
     await update.message.reply_text(
-        f"{description}\n\n🔍 Запрос: {escape(query)}\n\n{links}",
+        make_reply(query),
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
     )
+
+
+# =====================
+# GUEST MODE HANDLER
+# =====================
+async def handle_guest_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Обработка guest_message (Bot API 10.0, python-telegram-bot 22.x).
+    Бот получает сообщение с упоминанием @username в любом несекретном чате,
+    где бот не состоит, и может один раз ответить в этот же чат.
+    """
+    guest = getattr(update, "guest_message", None)
+    if not guest:
+        return
+
+    message = getattr(guest, "message", None)
+    query_id = getattr(guest, "query_id", None)
+    if not message or not query_id:
+        return
+
+    query = (message.text or "").strip()
+    bot_username = context.bot.username or ""
+    if bot_username:
+        query = query.replace(f"@{bot_username}", "").strip()
+    if not query:
+        return
+
+    reply_text = make_reply(query)
+
+    # ответ через answer_guest_query
+    await context.bot.answer_guest_query(
+        guest_query_id=query_id,
+        result=reply_text,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+
+
+# =====================
+# SET COMMANDS
+# =====================
+async def set_bot_commands(application: Application):
+    await application.bot.delete_my_commands()
+    await application.bot.set_my_commands([
+        BotCommand("start", "Запустить бота"),
+        BotCommand("help", "Помощь"),
+        BotCommand("about", "О боте"),
+        BotCommand("admin", "Панель администратора"),
+    ])
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
@@ -270,14 +298,32 @@ def run():
 
     threading.Thread(target=run_flask, daemon=True).start()
 
-    application = Application.builder().token(BOT_TOKEN).post_init(set_bot_commands).build()
+    application = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .post_init(set_bot_commands)
+        .build()
+    )
+
+    # Команды
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("about", about_command))
     application.add_handler(CommandHandler("admin", admin_command))
+
+    # Guest Mode — ответ в любом чате при упоминании @username
     application.add_handler(
-        MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message)
+        MessageHandler(filters.UpdateType.GUEST_MESSAGE, handle_guest_message)
     )
+
+    # Личные сообщения (обычный приватный чат с ботом)
+    application.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE,
+            handle_message,
+        )
+    )
+
     application.add_error_handler(error_handler)
 
     print("Smart Search Bot STARTED")
