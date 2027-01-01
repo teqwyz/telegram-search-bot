@@ -23,7 +23,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = os.getenv("ADMIN_ID", "").strip()
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "3.3"
+VERSION = "2"
 
 
 # =========================
@@ -208,16 +208,16 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"""Telegram Search Bot {VERSION}
 
-Information. Without noise.
+Информация. Без шума.
 
 Отправьте поисковый запрос.
 
 Система определит его категорию и предложит подходящие поисковые ресурсы.
 
-Music. Technology. News. Knowledge.
+Музыка. Технология. Новости. Знания.
 
-No buttons. No distractions.
-Just search."""
+Никаких кнопок. Никаких отвлекающих факторов.
+Просто ищите."""
     )
 
 
@@ -225,7 +225,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"""Telegram Search Bot {VERSION}
 
-HOW IT WORKS
+КАК ЭТО РАБОТАЕТ
 
 01 — Отправьте запрос.
 02 — Система определит категорию.
@@ -238,7 +238,7 @@ COMMANDS
 /about — О проекте
 /admin — Администрирование
 
-Simple by design."""
+Простота в основе."""
     )
 
 
@@ -246,7 +246,7 @@ async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"""Telegram Search Bot {VERSION}
 
-ABOUT
+О
 
 Поиск должен быть быстрым.
 Интерфейс — простым.
@@ -254,9 +254,9 @@ ABOUT
 
 Telegram Search Bot объединяет тематические поисковые ресурсы в одном инструменте.
 
-Designed for simplicity.
+Разработано для простоты.
 
-No noise. Just search."""
+Без лишнего шума. Просто ищите."""
     )
 
 
@@ -273,14 +273,14 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text(
         f"""TELEGRAM SEARCH BOT
-ADMINISTRATION
+АДМИНКА
 
-Version: {VERSION}
-Status: Online
-Search engine: Active
-Categories: {len(CATEGORIES)}
+Версия: {VERSION}
+Статус: Online
+Поисковая система: Активная
+Категории: {len(CATEGORIES)}
 
-System operational."""
+Система работает."""
     )
 
 
