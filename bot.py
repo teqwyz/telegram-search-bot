@@ -5,7 +5,7 @@ from html import escape
 from urllib.parse import quote_plus
 
 from flask import Flask
-from telegram import Update, BotCommand
+from telegram import Update, BotCommand, InlineQueryResultArticle, InputTextMessageContent
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -134,8 +134,8 @@ def build_search_results(query: str, detected: list[str]) -> str:
     return "\n".join(f"• {line}" for line in lines)
 
 
-def make_reply(query: str) -> str:
-    """Общая логика формирования ответа для личных сообщений и Guest Mode."""
+def make_reply_text(query: str) -> str:
+    """Формирует текст ответа (используется и в личных сообщениях, и в Guest Mode)."""
     detected = smart_detect(query)
     if detected:
         description = "🧠 Определённая тема: " + ", ".join(detected)
@@ -230,7 +230,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     await update.message.reply_text(
-        make_reply(query),
+        make_reply_text(query),
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
     )
@@ -241,34 +241,42 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =====================
 async def handle_guest_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Обработка guest_message (Bot API 10.0, python-telegram-bot 22.x).
+    Обработка guest_message (Bot API 10.0, python-telegram-bot 22.8+).
     Бот получает сообщение с упоминанием @username в любом несекретном чате,
-    где бот не состоит, и может один раз ответить в этот же чат.
+    где бот не состоит, и может ОДИН РАЗ ответить в этот же чат.
     """
     guest = getattr(update, "guest_message", None)
     if not guest:
         return
 
-    message = getattr(guest, "message", None)
-    query_id = getattr(guest, "query_id", None)
-    if not message or not query_id:
+    query_id = getattr(guest, "guest_query_id", None)
+    if not query_id:
         return
 
-    query = (message.text or "").strip()
+    query = (guest.text or "").strip()
     bot_username = context.bot.username or ""
     if bot_username:
         query = query.replace(f"@{bot_username}", "").strip()
     if not query:
         return
 
-    reply_text = make_reply(query)
+    reply_text = make_reply_text(query)
 
-    # ответ через answer_guest_query
+    # answer_guest_query требует InlineQueryResult, а не просто строку.
+    # Используем InlineQueryResultArticle — стандартный способ отправить текст.
+    result = InlineQueryResultArticle(
+        id="1",
+        title="Результат поиска",
+        input_message_content=InputTextMessageContent(
+            message_text=reply_text,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        ),
+    )
+
     await context.bot.answer_guest_query(
         guest_query_id=query_id,
-        result=reply_text,
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
+        result=result,
     )
 
 
@@ -327,7 +335,12 @@ def run():
     application.add_error_handler(error_handler)
 
     print("Smart Search Bot STARTED")
-    application.run_polling(drop_pending_updates=True)
+    # КРИТИЧЕСКИ ВАЖНО: явно запрашиваем guest_message,
+    # иначе Telegram не будет доставлять эти обновления.
+    application.run_polling(
+        drop_pending_updates=True,
+        allowed_updates=["message", "guest_message"],
+    )
 
 
 if __name__ == "__main__":
