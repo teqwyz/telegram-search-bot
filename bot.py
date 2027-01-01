@@ -5,7 +5,7 @@ from html import escape
 from urllib.parse import quote_plus
 
 from flask import Flask
-from telegram import Update
+from telegram import Update, BotCommand
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -20,6 +20,7 @@ from telegram.ext import (
 # SETTINGS
 # =====================
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+ADMIN_ID = os.getenv("ADMIN_ID")
 PORT = int(os.getenv("PORT", "10000"))
 
 
@@ -31,7 +32,7 @@ app = Flask(__name__)
 
 @app.route("/")
 def home():
-    return "Smart Search Bot 3.1 is online"
+    return "Smart Search Bot 3.2 is online"
 
 
 def run_flask():
@@ -151,12 +152,54 @@ def build_search_results(query: str, detected: list[str]) -> str:
 # =====================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "🤖 Привет! Я Smart Search Bot 3.1.\n\n"
+        "🤖 Привет! Я Smart Search Bot 3.2.\n\n"
         "Просто отправь любой запрос — я определю его тему и пришлю "
         "подходящие ссылки. Никаких меню и кнопок.\n\n"
         "Например: «новый альбом Metallica», «цена iPhone» или "
         "«что такое искусственный интеллект»."
     )
+
+
+async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "🤖 Smart Search Bot 3.2\n\n"
+        "Умный поиск по разным темам: музыка, видео, товары, знания, "
+        "карты и новости.\n\n"
+        "Просто отправь запрос сообщением — бот подберёт подходящие "
+        "поисковые ссылки."
+    )
+
+
+async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+
+    if not ADMIN_ID:
+        await update.message.reply_text(
+            "⚙️ Команда /admin доступна, но администратор ещё не настроен. "
+            "Добавь свой Telegram ID в переменную окружения ADMIN_ID на Render."
+        )
+        return
+
+    if not user or str(user.id) != ADMIN_ID:
+        await update.message.reply_text("⛔ Эта команда доступна только администратору.")
+        return
+
+    await update.message.reply_text(
+        "🛠 Панель администратора\n\n"
+        "Версия: Smart Search Bot 3.2\n"
+        "Режим: умный поиск\n"
+        "Состояние: бот запущен\n\n"
+        "В этой облегчённой версии доступны базовые сведения о боте."
+    )
+
+
+async def set_bot_commands(application: Application):
+    await application.bot.set_my_commands([
+        BotCommand("start", "Запустить бота"),
+        BotCommand("help", "Помощь"),
+        BotCommand("about", "О боте"),
+        BotCommand("admin", "Панель администратора"),
+    ])
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -207,15 +250,17 @@ def run():
 
     threading.Thread(target=run_flask, daemon=True).start()
 
-    application = Application.builder().token(BOT_TOKEN).build()
+    application = Application.builder().token(BOT_TOKEN).post_init(set_bot_commands).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("about", about_command))
+    application.add_handler(CommandHandler("admin", admin_command))
     application.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message)
     )
     application.add_error_handler(error_handler)
 
-    print("Smart Search Bot 3.1 STARTED")
+    print("Smart Search Bot 3.2 STARTED")
     application.run_polling(drop_pending_updates=True)
 
 
