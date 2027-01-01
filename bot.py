@@ -153,9 +153,9 @@ def build_search_results(query: str, detected: list[str]) -> str:
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Smart Search Bot\n\n"
-        "Привет.\n\n"
-        "Поиск информации не должен быть сложным.\n\n"
-        "Отправь любой запрос — я определю его категорию "
+        "Привет, я - Smart Search Bot\n\n"
+        "Так как поиск информации не должен быть сложным.\n\n"
+        "Отправляй мне любой запрос — я определю его категорию "
         "и подберу подходящие поисковые ресурсы.\n\n"
         "Музыка, технологии, новости, товары или знания — "
         "всё начинается с одного сообщения.\n\n"
@@ -166,7 +166,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Smart Search Bot - это я)\n\n"
+        "Smart Search Bot - это я\n\n"
         "Инструмент для быстрого поиска информации.\n\n"
         "Я анализирую запрос, определяю его категорию "
         "и подбираю подходящие поисковые ресурсы.\n\n"
@@ -179,30 +179,37 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
 
     if not ADMIN_ID:
-        await update.message.reply_text(
-            "Smart Search Bot\n\n"
-            "Администратор не настроен.\n"
-            "Для активации укажи ADMIN_ID в переменных окружения Render."
-        )
-        return
+    await update.message.reply_text(
+        "Smart Search Bot\n\n"
+        "Конфигурация не завершена.\n\n"
+        "Администратор не назначен.\n"
+        "Для активации доступа укажите ADMIN_ID "
+        "в переменных окружения Render.\n\n"
+        "Система ожидает настройки."
+    )
+    return
 
     if not user or str(user.id) != ADMIN_ID:
-        await update.message.reply_text(
-            "Нет, братик, тебе доступ запрещён.\n\n"
-            "Эта функция предназначена только для администратора."
-            "Если хочешь получить админку, то пиши ему...\n\n"
-            "Удачи!\n\n"
-        )
-        return
-
     await update.message.reply_text(
         "Smart Search Bot 3.2\n\n"
-        "Панель администратора\n\n"
-        "Статус: активен\n"
-        "Режим: умный поиск\n"
-        "Доступ: подтверждён\n\n"
-        "Система работает в штатном режиме."
+        "Доступ ограничен.\n\n"
+        "Эта функция доступна только администратору.\n\n"
+        "Для получения доступа свяжитесь с администратором проекта.\n\n"
+        "Без исключений."
     )
+    return
+
+
+   await update.message.reply_text(
+    "Smart Search Bot\n\n"
+    "ADMIN PANEL\n\n"
+    "Статус: ONLINE\n"
+    "Система: активна\n"
+    "Режим: Smart Search\n"
+    "Доступ: подтверждён\n\n"
+    "Все процессы работают штатно.\n\n"
+    "Контроль. Точность. Информация."
+)
 
 
 async def set_bot_commands(application: Application):
@@ -278,7 +285,7 @@ def run():
     )
     application.add_error_handler(error_handler)
 
-    print("Smart Search Bot 3.2 STARTED")
+    print("Smart Search Bot STARTED")
     application.run_polling(drop_pending_updates=True)
 
 
