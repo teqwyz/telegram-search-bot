@@ -9,6 +9,8 @@ from telegram import (
     BotCommand,
     BotCommandScopeDefault,
     BotCommandScopeChat,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeAllGroupChats,
 )
 
 from telegram.constants import ParseMode
@@ -272,10 +274,11 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     user = update.effective_user
 
-    if not user or user.username != "teqwyz_2027":
+    if not user or (user.username or "").lower() != "teqwyz_2027":
         await update.message.reply_text("Access denied.")
         return
 
+    # Добавляем /admin только в персональное меню администратора
     await context.bot.set_my_commands(
         [
             BotCommand("start", "Запустить бота"),
@@ -344,10 +347,20 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =========================
 
 async def set_bot_commands(application: Application):
+    # Удаляем старые команды из разных областей
     await application.bot.delete_my_commands(
         scope=BotCommandScopeDefault()
     )
 
+    await application.bot.delete_my_commands(
+        scope=BotCommandScopeAllPrivateChats()
+    )
+
+    await application.bot.delete_my_commands(
+        scope=BotCommandScopeAllGroupChats()
+    )
+
+    # Оставляем обычным пользователям только три команды
     await application.bot.set_my_commands(
         [
             BotCommand("start", "Запустить бота"),
