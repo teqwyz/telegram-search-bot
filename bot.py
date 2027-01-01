@@ -1,12 +1,195 @@
+import os
+import re
+import threading
+from html import escape
+from urllib.parse import quote_plus
 
-    if detected:
-        description = "🧠 Похоже, это запрос по теме: " + ", ".join(detected)
-    else:
-        description = "🧠 Тему запроса определить не удалось — вот обычный поиск:"
+from flask import Flask
+from telegram import Update
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    MessageHandler,
+    ContextTypes,
+    filters,
+)
 
+
+# =====================
+# SETTINGS
+# =====================
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+PORT = int(os.getenv("PORT", "10000"))
+
+
+# =====================
+# RENDER HEALTH CHECK
+# =====================
+app = Flask(__name__)
+
+
+@app.route("/")
+def home():
+    return "Smart Search Bot 3.1 is online"
+
+
+def run_flask():
+    app.run(
+        host="0.0.0.0",
+        port=PORT,
+        debug=False,
+        use_reloader=False,
+    )
+
+
+# =====================
+# SMART SEARCH
+# =====================
+CATEGORIES = {
+    "🎵 Музыка": [
+        "песня", "песни", "трек", "музыка", "альбом", "слушать",
+        "spotify", "mp3", "исполнитель", "дискография",
+    ],
+    "🎬 Видео": [
+        "видео", "ютуб", "youtube", "фильм", "фильмы", "кино",
+        "сериал", "серия", "трейлер",
+    ],
+    "🛒 Товары": [
+        "купить", "цена", "стоимость", "заказать", "товар", "магазин",
+        "сколько стоит", "ozon", "wildberries",
+    ],
+    "📚 Знания": [
+        "кто такой", "кто такая", "что такое", "биография", "определение",
+        "значение слова", "энциклопедия",
+    ],
+    "🗺 Карты": [
+        "где находится", "адрес", "рядом", "как добраться", "карта",
+        "маршрут", "местоположение",
+    ],
+    "📰 Новости": [
+        "новости", "события", "сейчас", "сегодня", "последние события",
+        "что произошло",
+    ],
+}
+
+
+def smart_detect(query: str) -> list[str]:
+    """Detect all relevant search categories in a user's query."""
+    normalized = query.casefold().strip()
+    detected = []
+
+    for category, keywords in CATEGORIES.items():
+        for keyword in keywords:
+            if " " in keyword:
+                matched = keyword in normalized
+            else:
+                matched = (
+                    re.search(rf"(?<!\w){re.escape(keyword)}(?!\w)", normalized)
+                    is not None
+                    or keyword in normalized
+                )
+            if matched:
+                detected.append(category)
+                break
+
+    return detected
+
+
+def build_search_results(query: str, detected: list[str]) -> str:
+    """Build a plain-text message with clickable links instead of buttons."""
+    q = quote_plus(query)
+    results = [
+        ("Google", f"https://www.google.com/search?q={q}"),
+        ("Яндекс", f"https://yandex.ru/search/?text={q}"),
+        ("Bing", f"https://www.bing.com/search?q={q}"),
+    ]
+
+    service_links = {
+        "🎵 Музыка": [
+            ("Яндекс Музыка", f"https://music.yandex.ru/search?text={q}"),
+            ("Spotify", f"https://open.spotify.com/search/{q}"),
+        ],
+        "🎬 Видео": [
+            ("YouTube", f"https://www.youtube.com/results?search_query={q}"),
+            ("VK Видео", f"https://vk.com/video?q={q}"),
+        ],
+        "🛒 Товары": [
+            ("Ozon", f"https://www.ozon.ru/search/?text={q}"),
+            ("Wildberries", f"https://www.wildberries.ru/catalog/0/search.aspx?search={q}"),
+        ],
+        "📚 Знания": [
+            ("Википедия", f"https://ru.wikipedia.org/w/index.php?search={q}"),
+        ],
+        "🗺 Карты": [
+            ("Яндекс Карты", f"https://yandex.ru/maps/?text={q}"),
+            ("Google Maps", f"https://www.google.com/maps/search/?api=1&query={q}"),
+        ],
+        "📰 Новости": [
+            ("Google News", f"https://news.google.com/search?q={q}"),
+            ("Яндекс Новости", f"https://yandex.ru/news/search?text={q}"),
+        ],
+    }
+
+    for category in detected:
+        results.extend(service_links.get(category, []))
+
+    # Remove duplicate links while preserving their original order.
+    unique_results = []
+    seen_urls = set()
+    for name, url in results:
+        if url not in seen_urls:
+            unique_results.append((name, url))
+            seen_urls.add(url)
+
+    lines = [f'<a href="{url}">{escape(name)}</a>' for name, url in unique_results]
+    return "\n".join(f"• {line}" for line in lines)
+
+
+# =====================
+# COMMANDS
+# =====================
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        f"{description}\n\n🔍 Запрос: {query}",
-        reply_markup=build_search_keyboard(query, detected),
+        "🤖 Привет! Я Smart Search Bot 3.1.\n\n"
+        "Просто отправь любой запрос — я определю его тему и пришлю "
+        "подходящие ссылки. Никаких меню и кнопок.\n\n"
+        "Например: «новый альбом Metallica», «цена iPhone» или "
+        "«что такое искусственный интеллект»."
+    )
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "🧠 Умный поиск\n\n"
+        "Отправь запрос обычным сообщением. Я определю тему и пришлю "
+        "прямые ссылки на подходящие поисковые сайты.\n\n"
+        "/start — начать работу\n"
+        "/help — помощь"
+    )
+
+
+# =====================
+# QUERY HANDLER
+# =====================
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message or not update.message.text:
+        return
+
+    query = update.message.text.strip()
+    if not query:
+        return
+
+    detected = smart_detect(query)
+    if detected:
+        description = "🧠 Определённая тема: " + ", ".join(detected)
+    else:
+        description = "🧠 Использую универсальный поиск."
+
+    links = build_search_results(query, detected)
+    await update.message.reply_text(
+        f"{description}\n\n🔍 Запрос: {escape(query)}\n\n{links}",
+        parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
     )
 
@@ -32,7 +215,7 @@ def run():
     )
     application.add_error_handler(error_handler)
 
-    print("Smart Search Bot 3.0 STARTED")
+    print("Smart Search Bot 3.1 STARTED")
     application.run_polling(drop_pending_updates=True)
 
 
