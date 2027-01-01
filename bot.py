@@ -151,18 +151,22 @@ def build_search_results(query: str, detected: list[str]) -> str:
 # COMMANDS
 # =====================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🤖 Привет! Я Smart Search Bot 3.2.\n\n"
-        "Просто отправь любой запрос — я определю его тему и пришлю "
-        "подходящие ссылки. Никаких меню и кнопок.\n\n"
-        "Например: «новый альбом Metallica», «цена iPhone» или "
-        "«что такое искусственный интеллект»."
-    )
+   await update.message.reply_text(
+    "Smart Search Bot\n\n"
+    "Привет.\n\n"
+    "Поиск информации не должен быть сложным.\n\n"
+    "Отправь любой запрос — я определю его категорию "
+    "и подберу подходящие поисковые ресурсы.\n\n"
+    "Музыка, технологии, новости, товары или знания — "
+    "всё начинается с одного сообщения.\n\n"
+    "Без меню. Без кнопок. Без лишнего.\n\n"
+    "Только поиск."
+)
 
 
 async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "🤖 Smart Search Bot 3.2\n\n"
+        "Я - Smart Search Bot\n\n"
         "Умный поиск по разным темам: музыка, видео, товары, знания, "
         "карты и новости.\n\n"
         "Просто отправь запрос сообщением — бот подберёт подходящие "
