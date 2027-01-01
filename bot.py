@@ -4,7 +4,13 @@ import threading
 from urllib.parse import quote_plus
 
 from flask import Flask
-from telegram import Update, BotCommand
+from telegram import (
+    Update,
+    BotCommand,
+    BotCommandScopeDefault,
+    BotCommandScopeChat,
+)
+
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -270,6 +276,16 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Access denied.")
         return
 
+    await context.bot.set_my_commands(
+        [
+            BotCommand("start", "Запустить бота"),
+            BotCommand("help", "Помощь"),
+            BotCommand("about", "О проекте"),
+            BotCommand("admin", "Панель администратора"),
+        ],
+        scope=BotCommandScopeChat(chat_id=user.id),
+    )
+
     await update.message.reply_text(
         f"""TELEGRAM SEARCH BOT
 ADMINISTRATION
@@ -328,14 +344,18 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # =========================
 
 async def set_bot_commands(application: Application):
-    await application.bot.delete_my_commands()
+    await application.bot.delete_my_commands(
+        scope=BotCommandScopeDefault()
+    )
 
-    await application.bot.set_my_commands([
-        BotCommand("start", "Запустить бота"),
-        BotCommand("help", "Помощь"),
-        BotCommand("about", "О проекте"),
-        BotCommand("admin", "Панель администратора"),
-    ])
+    await application.bot.set_my_commands(
+        [
+            BotCommand("start", "Запустить бота"),
+            BotCommand("help", "Помощь"),
+            BotCommand("about", "О проекте"),
+        ],
+        scope=BotCommandScopeDefault(),
+    )
 
 
 # =========================
