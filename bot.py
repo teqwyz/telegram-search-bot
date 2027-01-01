@@ -1,4 +1,3 @@
-
 import os
 import re
 import threading
@@ -209,48 +208,55 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"""Telegram Search Bot {VERSION}
 
-Привет.
+Information. Without noise.
 
-Поиск информации не должен быть сложным.
+Отправьте поисковый запрос.
 
-Отправь любой запрос — а я определю его категорию и подберу подходящие поисковые ресурсы.
+Система определит его категорию и предложит подходящие поисковые ресурсы.
 
-Музыка, технологии, новости, товары или знания — всё начинается с одного сообщения.
+Music. Technology. News. Knowledge.
 
-Без меню. Без кнопок. Без лишнего.
-
-Только поиск."""
+No buttons. No distractions.
+Just search."""
     )
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
+        f"""Telegram Search Bot {VERSION}
 
-Как пользоваться:
+HOW IT WORKS
 
-Просто отправь мне поисковый запрос.
+01 — Отправьте запрос.
+02 — Система определит категорию.
+03 — Получите ссылки на поисковые ресурсы.
 
-Я определю его категорию и подберу подходящие поисковые ресурсы.
+COMMANDS
 
-Доступные команды:
+/start — Запуск
+/help — Помощь
+/about — О проекте
+/admin — Администрирование
 
-/start — запуск бота
-/help — помощь
-/about — информация о проекте
-/admin — панель администратора"""
+Simple by design."""
     )
 
 
 async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
+        f"""Telegram Search Bot {VERSION}
 
-Инструмент для быстрого поиска информации.
+ABOUT
 
-Бот анализирует запрос, определяет его категорию и подбирает подходящие поисковые ресурсы.
+Поиск должен быть быстрым.
+Интерфейс — простым.
+Лишние функции — необязательными.
 
-Музыка, видео, технологии, товары, знания и новости.
+Telegram Search Bot объединяет тематические поисковые ресурсы в одном инструменте.
 
-Никаких лишних функций. Только поиск."""
+Designed for simplicity.
+
+No noise. Just search."""
     )
 
 
@@ -258,25 +264,23 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
 
     if not ADMIN_ID:
-        await update.message.reply_text(
-            "ADMIN_ID не настроен в переменных окружения."
-        )
+        await update.message.reply_text("ADMIN_ID is not configured.")
         return
 
     if not user or str(user.id) != ADMIN_ID:
-        await update.message.reply_text("Доступ запрещён.")
+        await update.message.reply_text("Access denied.")
         return
 
     await update.message.reply_text(
-        f"""Telegram Search Bot {VERSION}
+        f"""TELEGRAM SEARCH BOT
+ADMINISTRATION
 
-ADMIN PANEL
+Version: {VERSION}
+Status: Online
+Search engine: Active
+Categories: {len(CATEGORIES)}
 
-Статус: Online
-Версия: {2}
-Поисковая система: Active
-Категории: {len(CATEGORIES)}
-"""
+System operational."""
     )
 
 
