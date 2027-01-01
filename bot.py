@@ -179,21 +179,26 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not ADMIN_ID:
         await update.message.reply_text(
-            "⚙️ Команда /admin доступна, но администратор ещё не настроен. "
-            "Добавь свой Telegram ID в переменную окружения ADMIN_ID на Render."
+            "Smart Search Bot 3.2\n\n"
+            "Администратор не настроен.\n"
+            "Для активации укажи ADMIN_ID в переменных окружения Render."
         )
         return
 
-    if not user or str(user.id) != ADMIN_ID:
-        await update.message.reply_text("⛔ Эта команда доступна только администратору.")
+    if not user or str(user.id) != str(ADMIN_ID).strip():
+        await update.message.reply_text(
+            "Доступ запрещён.\n\n"
+            "Эта функция предназначена только для администратора."
+        )
         return
 
     await update.message.reply_text(
-        "🛠 Панель администратора\n\n"
-        "Версия: Smart Search Bot 3.2\n"
+        "Smart Search Bot\n\n"
+        "Панель администратора\n\n"
+        "Статус: активен\n"
         "Режим: умный поиск\n"
-        "Состояние: бот запущен\n\n"
-        "В этой облегчённой версии доступны базовые сведения о боте."
+        "Доступ: подтверждён\n\n"
+        "Система работает в штатном режиме."
     )
 
 
