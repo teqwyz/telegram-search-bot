@@ -194,6 +194,8 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def set_bot_commands(application: Application):
+    # Clear the previous default command menu, then publish only these commands.
+    await application.bot.delete_my_commands()
     await application.bot.set_my_commands([
         BotCommand("start", "Запустить бота"),
         BotCommand("help", "Помощь"),
