@@ -152,7 +152,7 @@ def build_search_results(query: str, detected: list[str]) -> str:
 # =====================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Привет, я - Smart Search Bot\n\n"
+        "Привет, я - Telegram Search Bot\n\n"
         "Так как поиск информации не должен быть сложным "
         "отправляй мне любой запрос — я определю его категорию "
         "и подберу подходящие поисковые ресурсы.\n\n"
@@ -165,7 +165,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Smart Search Bot - это я\n\n"
+        "Telegram Search Bot - это я\n\n"
         "Инструмент для быстрого поиска информации.\n\n"
         "Я анализирую запрос, определяю его категорию "
         "и подбираю подходящие поисковые ресурсы.\n\n"
