@@ -152,7 +152,7 @@ def build_search_results(query: str, detected: list[str]) -> str:
 # =====================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Smart Search Bot 3.2\n\n"
+        "Smart Search Bot\n\n"
         "Привет.\n\n"
         "Поиск информации не должен быть сложным.\n\n"
         "Отправь любой запрос — я определю его категорию "
@@ -166,12 +166,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Smart Search Bot 3.2\n\n"
+        "Smart Search Bot - это я)\n\n"
         "Инструмент для быстрого поиска информации.\n\n"
-        "Бот анализирует запрос, определяет его категорию "
-        "и подбирает подходящие поисковые ресурсы.\n\n"
-        "Музыка, видео, технологии, товары, знания и новости.\n\n"
-        "Никаких лишних функций. Только поиск."
+        "Я анализирую запрос, определяю его категорию "
+        "и подбираю подходящие поисковые ресурсы.\n\n"
+        "Например: музыка, видео, технологии, товары, знания или новости.\n\n"
+        "Ничего сложного. Только поиск."
     )
 
 
@@ -180,7 +180,7 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not ADMIN_ID:
         await update.message.reply_text(
-            "Smart Search Bot 3.2\n\n"
+            "Smart Search Bot\n\n"
             "Администратор не настроен.\n"
             "Для активации укажи ADMIN_ID в переменных окружения Render."
         )
@@ -188,8 +188,10 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not user or str(user.id) != ADMIN_ID:
         await update.message.reply_text(
-            "Доступ запрещён.\n\n"
+            "Нет, братик, тебе доступ запрещён.\n\n"
             "Эта функция предназначена только для администратора."
+            "Если хочешь получить админку, то пиши ему...\n\n"
+            "Удачи!\n\n"
         )
         return
 
@@ -216,13 +218,17 @@ async def set_bot_commands(application: Application):
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "🧠 Умный поиск\n\n"
-        "Отправь запрос обычным сообщением. Я определю тему и пришлю "
-        "прямые ссылки на подходящие поисковые сайты.\n\n"
-        "/start — начать работу\n"
-        "/help — помощь"
+        "Smart Search Bot\n\n"
+        "Поиск начинается с запроса.\n\n"
+        "Просто отправь сообщение.\n"
+        "Я определю его тему и подберу подходящие поисковые ресурсы.\n\n"
+        "Никаких лишних действий.\n"
+        "Только информация.\n\n"
+        "/start — запуск\n"
+        "/help — помощь\n"
+        "/about — о проекте\n"
+        "/admin — панель администратора"
     )
-
 
 # =====================
 # QUERY HANDLER
