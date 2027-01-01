@@ -166,11 +166,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Я - Smart Search Bot\n\n"
-        "Умный поиск по разным темам: музыка, видео, товары, знания, "
-        "карты и новости.\n\n"
-        "Просто отправь запрос сообщением — бот подберёт подходящие "
-        "поисковые ссылки."
+        "Smart Search Bot 3.2\n\n"
+        "Инструмент для быстрого поиска информации.\n\n"
+        "Я анализирую запрос, определяю его категорию "
+        "и подбираю подходящие поисковые ресурсы.\n\n"
+        "Например, музыка, видео, технологии, товары, знания или новости.\n\n"
+        "Никаких лишних функций. Только поиск."
     )
 
 
