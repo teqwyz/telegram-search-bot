@@ -161,10 +161,9 @@ def build_search_results(query: str, detected: list[str]) -> str:
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message:
         await update.message.reply_text(
-            "Telegram Search Bot 3.2\n\n"
-            "Привет.\n\n"
-            "Поиск информации не должен быть сложным.\n\n"
-            "Отправляй мне любой запрос — я определю его категорию "
+            "Привет, Telegram Search Bot.\n\n"
+            "Так как поиск информации не должен быть сложным,\n\n"
+            "отправляй мне любой запрос — а я определю его категорию "
             "и подберу подходящие поисковые ресурсы.\n\n"
             "Музыка, технологии, новости, товары или знания — "
             "всё начинается с одного сообщения.\n\n"
@@ -176,11 +175,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message:
         await update.message.reply_text(
-            "Telegram Search Bot 3.2\n\n"
+            "Telegram Search Bot - это я\n\n"
             "Инструмент для быстрого поиска информации.\n\n"
-            "Бот анализирует запрос, определяет его категорию "
-            "и подбирает подходящие поисковые ресурсы.\n\n"
-            "Музыка, видео, технологии, товары, знания и новости.\n\n"
+            "Я могу анализировать запрос, определять его категорию "
+            "и подбирать подходящие поисковые ресурсы.\n\n"
+            "Например: музыка, видео, технологии, товары, знания или новости.\n\n"
             "Никаких лишних функций. Только поиск."
         )
 
@@ -188,7 +187,6 @@ async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message:
         await update.message.reply_text(
-            "Telegram Search Bot 3.2\n\n"
             "Поиск начинается с запроса.\n\n"
             "Просто отправь сообщение.\n"
             "Я определю его тему и подберу подходящие поисковые ресурсы.\n\n"
