@@ -278,7 +278,7 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 Версия: {VERSION}
 Статус: Online
 Поисковая система: Активная
-Категории: {len(КАТЕГОРИИ)}
+Категории: {len(CATEGORIES)}
 
 Система работает."""
     )
