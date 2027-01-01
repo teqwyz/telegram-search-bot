@@ -1,3 +1,4 @@
+
 import os
 import re
 import threading
@@ -5,8 +6,8 @@ from html import escape
 from urllib.parse import quote_plus
 
 from flask import Flask
-from telegram import Update, BotCommand, InlineQueryResultArticle, InputTextMessageContent
-from telegram.constants import ParseMode
+from telegram import Update, BotCommand
+from telegram.constants import ParseMode, ChatType
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -22,6 +23,7 @@ from telegram.ext import (
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = os.getenv("ADMIN_ID", "").strip()
 PORT = int(os.getenv("PORT", "10000"))
+BOT_USERNAME = "tgsearchbot_ai"
 
 
 # =====================
@@ -32,11 +34,16 @@ app = Flask(__name__)
 
 @app.route("/")
 def home():
-    return "Smart Search Bot is online"
+    return "Telegram Search Bot 3.2 is online"
 
 
 def run_flask():
-    app.run(host="0.0.0.0", port=PORT, debug=False, use_reloader=False)
+    app.run(
+        host="0.0.0.0",
+        port=PORT,
+        debug=False,
+        use_reloader=False,
+    )
 
 
 # =====================
@@ -56,16 +63,16 @@ CATEGORIES = {
         "сколько стоит", "ozon", "wildberries",
     ],
     "📚 Знания": [
-        "кто такой", "кто такая", "что такое", "биография", "определение",
-        "значение слова", "энциклопедия",
+        "кто такой", "кто такая", "что такое", "биография",
+        "определение", "значение слова", "энциклопедия",
     ],
     "🗺 Карты": [
-        "где находится", "адрес", "рядом", "как добраться", "карта",
-        "маршрут", "местоположение",
+        "где находится", "адрес", "рядом", "как добраться",
+        "карта", "маршрут", "местоположение",
     ],
     "📰 Новости": [
-        "новости", "события", "сейчас", "сегодня", "последние события",
-        "что произошло",
+        "новости", "события", "сейчас", "сегодня",
+        "последние события", "что произошло",
     ],
 }
 
@@ -73,29 +80,36 @@ CATEGORIES = {
 def smart_detect(query: str) -> list[str]:
     normalized = query.casefold().strip()
     detected = []
+
     for category, keywords in CATEGORIES.items():
         for keyword in keywords:
             if " " in keyword:
                 matched = keyword in normalized
             else:
                 matched = (
-                    re.search(rf"(?<!\w){re.escape(keyword)}(?!\w)", normalized)
-                    is not None
+                    re.search(
+                        rf"(?<!\w){re.escape(keyword)}(?!\w)",
+                        normalized,
+                    ) is not None
                     or keyword in normalized
                 )
+
             if matched:
                 detected.append(category)
                 break
+
     return detected
 
 
 def build_search_results(query: str, detected: list[str]) -> str:
     q = quote_plus(query)
+
     results = [
         ("Google", f"https://www.google.com/search?q={q}"),
         ("Яндекс", f"https://yandex.ru/search/?text={q}"),
         ("Bing", f"https://www.bing.com/search?q={q}"),
     ]
+
     service_links = {
         "🎵 Музыка": [
             ("Яндекс Музыка", f"https://music.yandex.ru/search?text={q}"),
@@ -121,176 +135,167 @@ def build_search_results(query: str, detected: list[str]) -> str:
             ("Яндекс Новости", f"https://yandex.ru/news/search?text={q}"),
         ],
     }
+
     for category in detected:
         results.extend(service_links.get(category, []))
 
-    unique_results, seen_urls = [], set()
+    unique_results = []
+    seen_urls = set()
+
     for name, url in results:
         if url not in seen_urls:
             unique_results.append((name, url))
             seen_urls.add(url)
 
-    lines = [f'<a href="{url}">{escape(name)}</a>' for name, url in unique_results]
+    lines = [
+        f'<a href="{url}">{escape(name)}</a>'
+        for name, url in unique_results
+    ]
+
     return "\n".join(f"• {line}" for line in lines)
-
-
-def make_reply_text(query: str) -> str:
-    """Формирует текст ответа (используется и в личных сообщениях, и в Guest Mode)."""
-    detected = smart_detect(query)
-    if detected:
-        description = "🧠 Определённая тема: " + ", ".join(detected)
-    else:
-        description = "🧠 Использую универсальный поиск."
-    links = build_search_results(query, detected)
-    return f"{description}\n\n🔍 Запрос: {escape(query)}\n\n{links}"
 
 
 # =====================
 # COMMANDS
 # =====================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "Привет, я - Telegram Search Bot\n\n"
-        "Так как поиск информации не должен быть сложным "
-        "отправляй мне любой запрос — я определю его категорию "
-        "и подберу подходящие поисковые ресурсы.\n\n"
-        "Музыка, технологии, новости, товары или знания — "
-        "всё начинается с одного сообщения.\n\n"
-        "Без меню. Без кнопок. Без лишнего.\n\n"
-        "Только поиск."
-    )
+    if update.message:
+        await update.message.reply_text(
+            "Telegram Search Bot 3.2\n\n"
+            "Привет.\n\n"
+            "Поиск информации не должен быть сложным.\n\n"
+            "Отправляй мне любой запрос — я определю его категорию "
+            "и подберу подходящие поисковые ресурсы.\n\n"
+            "Музыка, технологии, новости, товары или знания — "
+            "всё начинается с одного сообщения.\n\n"
+            "Без меню. Без кнопок. Без лишнего.\n\n"
+            "Только поиск."
+        )
 
 
 async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "Telegram Search Bot - это я\n\n"
-        "Инструмент для быстрого поиска информации.\n\n"
-        "Я анализирую запрос, определяю его категорию "
-        "и подбираю подходящие поисковые ресурсы.\n\n"
-        "Например: музыка, видео, технологии, товары, знания или новости.\n\n"
-        "Ничего сложного. Только поиск."
-    )
+    if update.message:
+        await update.message.reply_text(
+            "Telegram Search Bot 3.2\n\n"
+            "Инструмент для быстрого поиска информации.\n\n"
+            "Бот анализирует запрос, определяет его категорию "
+            "и подбирает подходящие поисковые ресурсы.\n\n"
+            "Музыка, видео, технологии, товары, знания и новости.\n\n"
+            "Никаких лишних функций. Только поиск."
+        )
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message:
+        await update.message.reply_text(
+            "Telegram Search Bot 3.2\n\n"
+            "Поиск начинается с запроса.\n\n"
+            "Просто отправь сообщение.\n"
+            "Я определю его тему и подберу подходящие поисковые ресурсы.\n\n"
+            "В группах упомяни @tgsearchbot_ai и добавь запрос.\n\n"
+            "Никаких лишних действий.\n"
+            "Только информация.\n\n"
+            "/start — запуск\n"
+            "/help — помощь\n"
+            "/about — о проекте\n"
+            "/admin — панель администратора"
+        )
 
 
 async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
 
     if not ADMIN_ID:
-        await update.message.reply_text(
-            "Конфигурация не завершена.\n\n"
-            "Администратор не назначен.\n"
-            "Для активации доступа укажите ADMIN_ID "
-            "в переменных окружения Render.\n\n"
-            "Система ожидает настройки."
-        )
+        if update.message:
+            await update.message.reply_text(
+                "Telegram Search Bot 3.2\n\n"
+                "Конфигурация не завершена.\n\n"
+                "Администратор не назначен.\n"
+                "Для активации доступа укажите ADMIN_ID "
+                "в переменных окружения Render.\n\n"
+                "Система ожидает настройки."
+            )
         return
 
     if not user or str(user.id) != ADMIN_ID:
+        if update.message:
+            await update.message.reply_text(
+                "Telegram Search Bot 3.2\n\n"
+                "Доступ ограничен.\n\n"
+                "Эта функция доступна только администратору.\n\n"
+                "Для получения доступа свяжитесь с администратором проекта.\n\n"
+                "Без исключений."
+            )
+        return
+
+    if update.message:
         await update.message.reply_text(
-            "Доступ ограничен.\n\n"
-            "Эта функция доступна только администратору.\n\n"
-            "Для получения доступа свяжитесь с администратором проекта.\n\n"
-            "Без исключений."
+            "Telegram Search Bot 3.2\n\n"
+            "ADMIN PANEL\n\n"
+            "Статус: ONLINE\n"
+            "Система: активна\n"
+            "Режим: Smart Search\n"
+            "Доступ: подтверждён\n\n"
+            "Все процессы работают штатно.\n\n"
+            "Контроль. Точность. Информация."
         )
-        return
-
-    await update.message.reply_text(
-        "ADMIN PANEL\n\n"
-        "Статус: 🟢\n"
-        "Система: активна\n"
-        "Режим: Smart Search\n"
-        "Доступ: подтверждён\n\n"
-        "Все процессы работают штатно.\n\n"
-        "Контроль. Точность. Информация."
-    )
-
-
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "Поиск начинается с запроса.\n\n"
-        "Просто отправь сообщение.\n"
-        "Я определю его тему и подберу подходящие поисковые ресурсы.\n\n"
-        "Никаких лишних действий.\n"
-        "Только информация.\n\n"
-        "/start — запуск\n"
-        "/help — помощь\n"
-        "/about — о проекте\n"
-        "/admin — панель администратора"
-    )
 
 
 # =====================
-# PRIVATE CHAT HANDLER
-# =====================
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not update.message or not update.message.text:
-        return
-    query = update.message.text.strip()
-    if not query:
-        return
-
-    await update.message.reply_text(
-        make_reply_text(query),
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
-    )
-
-
-# =====================
-# GUEST MODE HANDLER
-# =====================
-async def handle_guest_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """
-    Обработка guest_message (Bot API 10.0, python-telegram-bot 22.8+).
-    Бот получает сообщение с упоминанием @username в любом несекретном чате,
-    где бот не состоит, и может ОДИН РАЗ ответить в этот же чат.
-    """
-    guest = getattr(update, "guest_message", None)
-    if not guest:
-        return
-
-    query_id = getattr(guest, "guest_query_id", None)
-    if not query_id:
-        return
-
-    query = (guest.text or "").strip()
-    bot_username = context.bot.username or ""
-    if bot_username:
-        query = query.replace(f"@{bot_username}", "").strip()
-    if not query:
-        return
-
-    reply_text = make_reply_text(query)
-
-    # answer_guest_query требует InlineQueryResult, а не просто строку.
-    # Используем InlineQueryResultArticle — стандартный способ отправить текст.
-    result = InlineQueryResultArticle(
-        id="1",
-        title="Результат поиска",
-        input_message_content=InputTextMessageContent(
-            message_text=reply_text,
-            parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True,
-        ),
-    )
-
-    await context.bot.answer_guest_query(
-        guest_query_id=query_id,
-        result=result,
-    )
-
-
-# =====================
-# SET COMMANDS
+# BOT COMMAND MENU
 # =====================
 async def set_bot_commands(application: Application):
     await application.bot.delete_my_commands()
+
     await application.bot.set_my_commands([
         BotCommand("start", "Запустить бота"),
         BotCommand("help", "Помощь"),
         BotCommand("about", "О боте"),
         BotCommand("admin", "Панель администратора"),
     ])
+
+
+# =====================
+# QUERY HANDLER
+# =====================
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.message
+
+    if not message or not message.text:
+        return
+
+    query = message.text.strip()
+
+    # In groups, respond only when explicitly mentioned.
+    if message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+        mention_pattern = rf"(?i)@{re.escape(BOT_USERNAME)}\b"
+
+        if not re.search(mention_pattern, query):
+            return
+
+        query = re.sub(mention_pattern, " ", query)
+        query = re.sub(r"\s+", " ", query).strip()
+
+    if not query:
+        await message.reply_text(
+            "Напиши запрос после @tgsearchbot_ai."
+        )
+        return
+
+    detected = smart_detect(query)
+
+    if detected:
+        description = "🧠 Определённая тема: " + ", ".join(detected)
+    else:
+        description = "🧠 Использую универсальный поиск."
+
+    links = build_search_results(query, detected)
+
+    await message.reply_text(
+        f"{description}\n\n🔍 Запрос: {escape(query)}\n\n{links}",
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
@@ -302,9 +307,14 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
 # =====================
 def run():
     if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN отсутствует")
+        raise RuntimeError(
+            "BOT_TOKEN отсутствует в переменных окружения Render"
+        )
 
-    threading.Thread(target=run_flask, daemon=True).start()
+    threading.Thread(
+        target=run_flask,
+        daemon=True,
+    ).start()
 
     application = (
         Application.builder()
@@ -313,34 +323,23 @@ def run():
         .build()
     )
 
-    # Команды
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("about", about_command))
     application.add_handler(CommandHandler("admin", admin_command))
 
-    # Guest Mode — ответ в любом чате при упоминании @username
-    application.add_handler(
-        MessageHandler(filters.UpdateType.GUEST_MESSAGE, handle_guest_message)
-    )
-
-    # Личные сообщения (обычный приватный чат с ботом)
     application.add_handler(
         MessageHandler(
-            filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE,
+            filters.TEXT & ~filters.COMMAND,
             handle_message,
         )
     )
 
     application.add_error_handler(error_handler)
 
-    print("Smart Search Bot STARTED")
-    # КРИТИЧЕСКИ ВАЖНО: явно запрашиваем guest_message,
-    # иначе Telegram не будет доставлять эти обновления.
-    application.run_polling(
-        drop_pending_updates=True,
-        allowed_updates=["message", "guest_message"],
-    )
+    print("Telegram Search Bot 3.2 STARTED")
+
+    application.run_polling(drop_pending_updates=True)
 
 
 if __name__ == "__main__":
