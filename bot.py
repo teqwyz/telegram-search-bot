@@ -261,19 +261,17 @@ Telegram Search Bot объединяет тематические поисков
 
 
 async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
-
-    if not ADMIN_ID:
-        await update.message.reply_text("ADMIN_ID is not configured.")
+    if not update.message:
         return
 
-    if not user or str(user.id) != ADMIN_ID:
+    user = update.effective_user
+
+    if not user or user.username != "teqwyz_2027":
         await update.message.reply_text("Access denied.")
         return
 
     await update.message.reply_text(
         f"""TELEGRAM SEARCH BOT
-        
 ADMINISTRATION
 
 Version: {VERSION}
@@ -283,6 +281,7 @@ Categories: {len(CATEGORIES)}
 
 System operational."""
     )
+    
 
 
 # =========================
