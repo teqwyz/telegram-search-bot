@@ -7,7 +7,7 @@ import logging
 import threading
 import sqlite3
 
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs, unquote, urlunparse
 from ddgs import DDGS
 from flask import Flask
 
@@ -23,7 +23,7 @@ from telegram import (
 )
 
 from telegram.constants import ParseMode
-from telegram.error import BadRequest
+from telegram.error import BadRequest, TelegramError
 
 from telegram.ext import (
     Application,
@@ -42,18 +42,17 @@ from telegram.ext import (
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
-
 DB_PATH = os.getenv("DB_PATH", "bot_settings.db")
 
-VERSION = "v3"
+VERSION = "v4"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
-    "Добавлена команда /settings.",
-    "Добавлен выбор количества результатов.",
-    "Добавлено управление умным поиском.",
-    "Добавлено сохранение пользовательских настроек.",
-    "Улучшен интерфейс бота.",
+    "Исправлена работа кнопок настроек.",
+    "Улучшена обработка ссылок Wikipedia.",
+    "Добавлена обработка ссылок DuckDuckGo.",
+    "Улучшена стабильность поисковой системы.",
+    "Сохранены пользовательские настройки.",
 ]
 
 logging.basicConfig(
@@ -69,7 +68,12 @@ logger = logging.getLogger(__name__)
 # =========================
 
 def get_db_connection():
-    return sqlite3.connect(DB_PATH)
+    connection = sqlite3.connect(
+        DB_PATH,
+        timeout=15,
+    )
+    connection.execute("PRAGMA busy_timeout = 15000")
+    return connection
 
 
 def init_database():
@@ -88,7 +92,6 @@ def init_database():
             )
             """
         )
-
         connection.commit()
 
 
@@ -103,8 +106,6 @@ def get_user_settings(user_id):
             (user_id,),
         )
 
-        connection.commit()
-
         row = connection.execute(
             """
             SELECT result_count, smart_search
@@ -114,8 +115,14 @@ def get_user_settings(user_id):
             (user_id,),
         ).fetchone()
 
+    if row is None:
+        return {
+            "result_count": 5,
+            "smart_search": True,
+        }
+
     return {
-        "result_count": row[0],
+        "result_count": int(row[0]),
         "smart_search": bool(row[1]),
     }
 
@@ -137,15 +144,14 @@ def save_user_settings(user_id, result_count, smart_search):
                 int(smart_search),
             ),
         )
-
         connection.commit()
 
 
 def reset_user_settings(user_id):
     save_user_settings(
         user_id,
-        result_count=5,
-        smart_search=True,
+        5,
+        True,
     )
 
 
@@ -255,7 +261,7 @@ def smart_detect(query):
             if contains_keyword(query, keyword):
                 score += 2 if " " in keyword else 1
 
-        if score > 0:
+        if score:
             scores[category] = score
 
     return sorted(
@@ -282,12 +288,8 @@ CATEGORY_HINTS = {
 def build_smart_queries(query, detected, smart_enabled=True):
     queries = [normalize_query(query)]
 
-    if not smart_enabled:
-        return queries
-
-    if detected:
-        category = detected[0]
-        hint = CATEGORY_HINTS.get(category)
+    if smart_enabled and detected:
+        hint = CATEGORY_HINTS.get(detected[0])
 
         if hint:
             enhanced = f"{query} {hint}"
@@ -296,6 +298,64 @@ def build_smart_queries(query, detected, smart_enabled=True):
                 queries.append(enhanced)
 
     return queries
+
+
+# =========================
+# ОБРАБОТКА ССЫЛОК
+# =========================
+
+def normalize_result_url(url):
+    if not url:
+        return ""
+
+    url = str(url).strip()
+
+    try:
+        parsed = urlparse(url)
+
+        if parsed.scheme not in ("http", "https"):
+            return ""
+
+        # Раскрываем перенаправления DuckDuckGo
+        if parsed.hostname and (
+            parsed.hostname.endswith("duckduckgo.com")
+        ):
+            params = parse_qs(parsed.query)
+
+            redirected = (
+                params.get("uddg", [None])[0]
+                or params.get("rut", [None])[0]
+            )
+
+            if redirected:
+                url = unquote(redirected)
+                parsed = urlparse(url)
+
+        if parsed.scheme not in ("http", "https"):
+            return ""
+
+        if not parsed.hostname:
+            return ""
+
+        # Убираем фрагмент страницы, если он мешает ссылке
+        if parsed.hostname.endswith("wikipedia.org"):
+            path = unquote(parsed.path)
+
+            if path.startswith("/wiki/"):
+                url = urlunparse((
+                    parsed.scheme,
+                    parsed.netloc,
+                    parsed.path,
+                    "",
+                    parsed.query,
+                    "",
+                ))
+
+        return url
+
+    except Exception:
+        logger.warning("Не удалось обработать ссылку: %s", url)
+        return ""
 
 
 # =========================
@@ -335,11 +395,16 @@ def perform_web_search(query, detected, settings):
             )
 
             for item in results:
-                url = item.get("href", "")
+                item = dict(item)
+
+                url = normalize_result_url(
+                    item.get("href", "")
+                )
 
                 if not url or url in seen_urls:
                     continue
 
+                item["href"] = url
                 seen_urls.add(url)
                 collected.append(item)
 
@@ -348,11 +413,10 @@ def perform_web_search(query, detected, settings):
 
         except Exception as error:
             logger.warning(
-                "Ошибка поиска по запросу '%s': %s",
+                "Ошибка поиска '%s': %s",
                 search_query,
                 error,
             )
-
             errors.append(error)
 
     if not collected:
@@ -364,11 +428,16 @@ def perform_web_search(query, detected, settings):
             )
 
             for item in results:
-                url = item.get("href", "")
+                item = dict(item)
+
+                url = normalize_result_url(
+                    item.get("href", "")
+                )
 
                 if not url or url in seen_urls:
                     continue
 
+                item["href"] = url
                 seen_urls.add(url)
                 collected.append(item)
 
@@ -376,7 +445,6 @@ def perform_web_search(query, detected, settings):
             logger.exception(
                 "Повторная попытка поиска не удалась"
             )
-
             errors.append(error)
 
     if not collected and errors:
@@ -472,20 +540,28 @@ async def settings_command(
     if not update.message or not update.effective_user:
         return
 
-    settings = get_user_settings(
-        update.effective_user.id
-    )
+    try:
+        settings = await asyncio.to_thread(
+            get_user_settings,
+            update.effective_user.id,
+        )
 
-    await update.message.reply_text(
-        settings_text(settings),
-        reply_markup=settings_keyboard(settings),
-    )
+        await update.message.reply_text(
+            settings_text(settings),
+            reply_markup=settings_keyboard(settings),
+        )
+
+    except Exception:
+        logger.exception("Ошибка открытия настроек")
+
+        await update.message.reply_text(
+            "Не удалось открыть настройки. Попробуйте позже."
+        )
 
 
 # =========================
-# ИСПРАВЛЕННЫЙ ОБРАБОТЧИК НАСТРОЕК
+# ОБРАБОТЧИК НАСТРОЕК
 # =========================
-
 
 async def settings_callback(
     update: Update,
@@ -496,27 +572,32 @@ async def settings_callback(
     if not query:
         return
 
-    # Подтверждаем нажатие сразу
-    try:
-        await query.answer()
-    except Exception:
-        logger.exception("Не удалось подтвердить нажатие")
-
     data = query.data or ""
 
     if not data.startswith("settings:"):
         return
 
+    # Подтверждаем нажатие до обращения к базе
+    try:
+        await query.answer()
+    except TelegramError:
+        logger.exception("Не удалось подтвердить callback")
+
     user_id = query.from_user.id
 
     try:
-        settings = get_user_settings(user_id)
+        settings = await asyncio.to_thread(
+            get_user_settings,
+            user_id,
+        )
 
         if data == "settings:close":
-            await query.edit_message_text("Настройки закрыты.")
+            await query.edit_message_text(
+                "Настройки закрыты."
+            )
             return
 
-        elif data.startswith("settings:count:"):
+        if data.startswith("settings:count:"):
             try:
                 count = int(data.split(":")[2])
             except (ValueError, IndexError):
@@ -527,23 +608,36 @@ async def settings_callback(
 
             settings["result_count"] = count
 
+            await asyncio.to_thread(
+                save_user_settings,
+                user_id,
+                count,
+                settings["smart_search"],
+            )
+
         elif data == "settings:smart":
             settings["smart_search"] = not settings["smart_search"]
 
-        elif data == "settings:reset":
-            reset_user_settings(user_id)
-
-        else:
-            return
-
-        if data != "settings:reset":
-            save_user_settings(
+            await asyncio.to_thread(
+                save_user_settings,
                 user_id,
                 settings["result_count"],
                 settings["smart_search"],
             )
 
-        settings = get_user_settings(user_id)
+        elif data == "settings:reset":
+            await asyncio.to_thread(
+                reset_user_settings,
+                user_id,
+            )
+
+        else:
+            return
+
+        settings = await asyncio.to_thread(
+            get_user_settings,
+            user_id,
+        )
 
         await query.edit_message_text(
             settings_text(settings),
@@ -551,20 +645,27 @@ async def settings_callback(
         )
 
     except BadRequest as error:
-        if "Message is not modified" not in str(error):
-            logger.exception("Ошибка Telegram при обновлении настроек")
+        if "Message is not modified" in str(error):
+            return
+
+        logger.exception(
+            "Telegram отклонил изменение настроек"
+        )
 
     except Exception:
-        logger.exception("Ошибка обработчика настроек")
+        logger.exception(
+            "Ошибка обработчика настроек"
+        )
 
         if query.message:
             try:
                 await query.message.reply_text(
-                    "Ошибка при изменении настроек. Проверьте логи бота."
+                    "Не удалось изменить настройки. Попробуйте ещё раз."
                 )
-            except Exception:
-                logger.exception("Не удалось отправить сообщение об ошибке")
-
+            except TelegramError:
+                logger.exception(
+                    "Не удалось отправить сообщение об ошибке"
+                )
 
 
 # =========================
@@ -789,13 +890,16 @@ async def handle_message(
 
     user_id = update.effective_user.id
 
-    settings = get_user_settings(user_id)
-
-    status = await update.message.reply_text(
-        "Анализирую запрос и выполняю поиск..."
-    )
-
     try:
+        settings = await asyncio.to_thread(
+            get_user_settings,
+            user_id,
+        )
+
+        status = await update.message.reply_text(
+            "Анализирую запрос и выполняю поиск..."
+        )
+
         detected = smart_detect(query)
 
         results = await asyncio.to_thread(
@@ -841,18 +945,17 @@ async def handle_message(
                 item.get("body") or "Описание отсутствует."
             )
 
-            url = str(item.get("href") or "")
-            parsed_url = urlparse(url)
+            url = normalize_result_url(
+                item.get("href", "")
+            )
 
-            if (
-                parsed_url.scheme not in ("http", "https")
-                or not parsed_url.netloc
-            ):
+            if not url:
                 continue
+
+            parsed_url = urlparse(url)
 
             title = html.escape(raw_title[:150])
             description = html.escape(raw_description[:220])
-
             safe_url = html.escape(url, quote=True)
             domain = html.escape(parsed_url.netloc)
 
@@ -867,7 +970,7 @@ async def handle_message(
 
         if count == 0:
             await status.edit_text(
-                "Не удалось получить ссылки на результаты."
+                "Не удалось получить корректные ссылки на результаты."
             )
             return
 
@@ -887,10 +990,13 @@ async def handle_message(
             "Ошибка обработки поискового запроса"
         )
 
-        await status.edit_text(
-            "Поиск временно недоступен.\n\n"
-            "Попробуйте повторить запрос позже."
-        )
+        try:
+            await update.message.reply_text(
+                "Поиск временно недоступен.\n\n"
+                "Попробуйте повторить запрос позже."
+            )
+        except TelegramError:
+            logger.exception("Не удалось отправить сообщение об ошибке")
 
 
 # =========================
@@ -918,6 +1024,20 @@ async def set_bot_commands(application: Application):
 
     await application.bot.delete_my_commands(
         scope=BotCommandScopeAllGroupChats(),
+    )
+
+
+# =========================
+# ОБРАБОТКА НЕОЖИДАННЫХ ОШИБОК
+# =========================
+
+async def error_handler(
+    update: object,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    logger.error(
+        "Необработанная ошибка при обработке обновления",
+        exc_info=context.error,
     )
 
 
@@ -984,12 +1104,16 @@ def main():
         )
     )
 
+    application.add_error_handler(error_handler)
+
     logger.info(
         "Telegram Search Bot %s запущен.",
         VERSION,
     )
 
-    application.run_polling()
+    application.run_polling(
+        drop_pending_updates=True,
+    )
 
 
 if __name__ == "__main__":
