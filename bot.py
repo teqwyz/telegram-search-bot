@@ -6,7 +6,14 @@ import asyncio
 import logging
 import threading
 
-from urllib.parse import urlparse, parse_qs, unquote, urlunparse
+from urllib.parse import (
+    urlsplit,
+    urlunsplit,
+    parse_qs,
+    unquote,
+    quote,
+)
+
 from ddgs import DDGS
 from flask import Flask
 
@@ -16,6 +23,7 @@ from telegram import (
     BotCommandScopeDefault,
     BotCommandScopeAllPrivateChats,
     BotCommandScopeAllGroupChats,
+    BotCommandScopeChat,
 )
 
 from telegram.constants import ParseMode
@@ -38,15 +46,16 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v5"
+VERSION = "v7"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
-    "Полностью удалена система настроек.",
-    "Добавлена команда /search.",
+    "Полностью удалена команда /settings.",
+    "Исправлено меню команд Telegram.",
+    "Активирована команда /search.",
     "Улучшен интеллектуальный поиск.",
-    "Улучшена обработка ссылок Wikipedia.",
-    "Улучшена стабильность поисковой системы.",
+    "Сохранены категории поиска.",
+    "Сохранена обработка ссылок Wikipedia.",
 ]
 
 
@@ -207,49 +216,127 @@ def normalize_result_url(url):
     if not url:
         return ""
 
-    url = str(url).strip()
-
     try:
-        parsed = urlparse(url)
+        url = html.unescape(str(url)).strip()
+        url = url.strip("\"'<> ")
 
-        if parsed.scheme not in ("http", "https"):
-            return ""
+        if url.startswith("//"):
+            url = "https:" + url
 
-        if parsed.hostname and parsed.hostname.endswith("duckduckgo.com"):
-            params = parse_qs(parsed.query)
+        for _ in range(5):
+            parsed = urlsplit(url)
 
-            redirected = (
-                params.get("uddg", [None])[0]
-                or params.get("rut", [None])[0]
+            if parsed.scheme.lower() not in ("http", "https"):
+                return ""
+
+            hostname = (
+                parsed.hostname or ""
+            ).lower().rstrip(".")
+
+            if not hostname:
+                return ""
+
+            is_duckduckgo = (
+                hostname == "duckduckgo.com"
+                or hostname.endswith(".duckduckgo.com")
             )
 
-            if redirected:
-                url = unquote(redirected)
-                parsed = urlparse(url)
-
-        if parsed.scheme not in ("http", "https"):
-            return ""
-
-        if not parsed.hostname:
-            return ""
-
-        if parsed.hostname.endswith("wikipedia.org"):
-            path = unquote(parsed.path)
-
-            if path.startswith("/wiki/"):
-                url = urlunparse((
-                    parsed.scheme,
-                    parsed.netloc,
-                    parsed.path,
-                    "",
+            if is_duckduckgo:
+                params = parse_qs(
                     parsed.query,
-                    "",
-                ))
+                    keep_blank_values=True,
+                )
 
-        return url
+                redirected = (
+                    params.get("uddg", [None])[0]
+                    or params.get("rut", [None])[0]
+                )
+
+                if not redirected:
+                    return ""
+
+                redirected = html.unescape(
+                    redirected
+                ).strip()
+
+                for _ in range(3):
+                    if redirected.lower().startswith(
+                        ("http%3a", "https%3a", "%2f%2f")
+                    ):
+                        redirected = unquote(redirected)
+                    else:
+                        break
+
+                if redirected.startswith("//"):
+                    redirected = "https:" + redirected
+
+                url = redirected
+                continue
+
+            if parsed.username or parsed.password:
+                return ""
+
+            try:
+                port = parsed.port
+            except ValueError:
+                return ""
+
+            try:
+                ascii_host = (
+                    hostname.encode("idna").decode("ascii")
+                )
+            except UnicodeError:
+                return ""
+
+            if not re.fullmatch(
+                r"[a-zA-Z0-9.-]+",
+                ascii_host,
+            ):
+                return ""
+
+            if (
+                len(ascii_host) > 253
+                or ascii_host.startswith(".")
+                or ascii_host.endswith(".")
+                or ".." in ascii_host
+            ):
+                return ""
+
+            netloc = ascii_host
+
+            if port is not None:
+                netloc += f":{port}"
+
+            path = quote(
+                parsed.path,
+                safe="/%:@!$&'()*+,;=-._~",
+            )
+
+            query = quote(
+                parsed.query,
+                safe="/?%:@!$&'()*+,;=-._~",
+            )
+
+            normalized = urlunsplit((
+                parsed.scheme.lower(),
+                netloc,
+                path,
+                query,
+                parsed.fragment,
+            ))
+
+            if len(normalized.encode("utf-8")) > 2048:
+                return ""
+
+            return normalized
+
+        return ""
 
     except Exception:
-        logger.warning("Ошибка обработки ссылки: %s", url)
+        logger.warning(
+            "Ошибка обработки ссылки: %s",
+            url,
+        )
         return ""
 
 
@@ -334,7 +421,9 @@ def perform_web_search(query, detected, max_results=7):
                 collected.append(item)
 
         except Exception as error:
-            logger.exception("Повторный поиск не удался")
+            logger.exception(
+                "Повторный поиск не удался"
+            )
             errors.append(error)
 
     if not collected and errors:
@@ -346,10 +435,26 @@ def perform_web_search(query, detected, max_results=7):
 
 
 # =========================
-# ФОРМИРОВАНИЕ РЕЗУЛЬТАТОВ
+# ОЧИСТКА ТЕКСТА
+# =========================
+
+def clean_result_text(value, limit):
+    value = str(value or "")
+    value = html.unescape(value)
+    value = re.sub(r"<[^>]*>", "", value)
+    value = re.sub(r"\s+", " ", value).strip()
+
+    return value[:limit]
+
+
+# =========================
+# ВЫПОЛНЕНИЕ ПОИСКА
 # =========================
 
 async def execute_search(update, query):
+    if not update.message:
+        return
+
     query = normalize_query(query)
 
     if not query:
@@ -406,12 +511,14 @@ async def execute_search(update, query):
         count = 0
 
         for item in results:
-            raw_title = str(
-                item.get("title") or "Без названия"
+            title = clean_result_text(
+                item.get("title") or "Без названия",
+                150,
             )
 
-            raw_description = str(
-                item.get("body") or "Описание отсутствует."
+            description = clean_result_text(
+                item.get("body") or "Описание отсутствует.",
+                220,
             )
 
             url = normalize_result_url(
@@ -421,10 +528,10 @@ async def execute_search(update, query):
             if not url:
                 continue
 
-            parsed_url = urlparse(url)
+            parsed_url = urlsplit(url)
 
-            title = html.escape(raw_title[:150])
-            description = html.escape(raw_description[:220])
+            safe_title = html.escape(title)
+            safe_description = html.escape(description)
             safe_url = html.escape(url, quote=True)
             domain = html.escape(parsed_url.netloc)
 
@@ -432,9 +539,9 @@ async def execute_search(update, query):
 
             response += (
                 f"<b>{count:02d} / "
-                f"<a href='{safe_url}'>{title}</a></b>\n"
+                f"<a href='{safe_url}'>{safe_title}</a></b>\n"
                 f"<code>{domain}</code>\n"
-                f"{description}\n\n"
+                f"{safe_description}\n\n"
             )
 
         if count == 0:
@@ -508,7 +615,10 @@ async def start_command(
                 )
 
         except FileNotFoundError:
-            logger.warning("Файл не найден: %s", filename)
+            logger.warning(
+                "Файл не найден: %s",
+                filename,
+            )
 
 
 # =========================
@@ -559,7 +669,7 @@ async def help_command(
 КОМАНДЫ
 
 /start — Запуск
-/search — Расширенный поиск
+/search — Поиск в интернете
 /help — Помощь
 /about — О проекте
 /updates — История обновлений
@@ -657,7 +767,7 @@ async def admin_command(
     await context.bot.set_my_commands(
         [
             BotCommand("start", "Запуск"),
-            BotCommand("search", "Расширенный поиск"),
+            BotCommand("search", "Поиск в интернете"),
             BotCommand("help", "Помощь"),
             BotCommand("about", "О проекте"),
             BotCommand("updates", "История обновлений"),
@@ -709,24 +819,38 @@ async def handle_message(
 async def set_bot_commands(application: Application):
     commands = [
         BotCommand("start", "Запуск"),
-        BotCommand("search", "Расширенный поиск"),
+        BotCommand("search", "Поиск в интернете"),
         BotCommand("help", "Помощь"),
         BotCommand("about", "О проекте"),
         BotCommand("updates", "История обновлений"),
     ]
 
-    await application.bot.set_my_commands(
-        commands,
-        scope=BotCommandScopeDefault(),
-    )
-
-    await application.bot.set_my_commands(
-        commands,
-        scope=BotCommandScopeAllPrivateChats(),
+    # Удаляем старые списки команд.
+    await application.bot.delete_my_commands(
+        scope=BotCommandScopeDefault()
     )
 
     await application.bot.delete_my_commands(
-        scope=BotCommandScopeAllGroupChats(),
+        scope=BotCommandScopeAllPrivateChats()
+    )
+
+    await application.bot.delete_my_commands(
+        scope=BotCommandScopeAllGroupChats()
+    )
+
+    # Устанавливаем актуальное меню.
+    await application.bot.set_my_commands(
+        commands,
+        scope=BotCommandScopeDefault()
+    )
+
+    await application.bot.set_my_commands(
+        commands,
+        scope=BotCommandScopeAllPrivateChats()
+    )
+
+    logger.info(
+        "Меню команд обновлено. /settings удалена, /search активна."
     )
 
 
