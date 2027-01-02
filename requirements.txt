@@ -1,3 +1,4 @@
 python-telegram-bot==22.8
 flask
 requests
+ddgs>=9.0.0
