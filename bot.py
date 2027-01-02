@@ -331,7 +331,7 @@ def normalize_result_url(url):
 # =========================
 
 def search_once(query, region="wt-wt", max_results=7):
-    with DDGS(timeout=25) as search:
+    with DDGS(timeout=40) as search:
         results = search.text(
             query,
             region=region,
@@ -344,47 +344,55 @@ def search_once(query, region="wt-wt", max_results=7):
 
 def perform_web_search(query, detected, max_results=7):
     query = normalize_query(query)
-    errors = []
 
-    for region in ("wt-wt", "us-en"):
-        try:
-            results = search_once(
-                query,
-                region=region,
-                max_results=max_results,
-            )
+    regions = ("wt-wt", "us-en")
+    last_error = None
 
-            collected = []
-            seen_urls = set()
-
-            for item in results:
-                item = dict(item)
-
-                url = normalize_result_url(
-                    item.get("href", "")
+    for attempt in range(3):
+        for region in regions:
+            try:
+                results = search_once(
+                    query,
+                    region=region,
+                    max_results=max_results,
                 )
 
-                if not url or url in seen_urls:
-                    continue
+                collected = []
+                seen_urls = set()
 
-                item["href"] = url
-                seen_urls.add(url)
-                collected.append(item)
+                for item in results:
+                    item = dict(item)
 
-            if collected:
-                return collected[:max_results]
+                    url = normalize_result_url(
+                        item.get("href", "")
+                    )
 
-        except Exception:
-            logger.exception(
-                "Ошибка поиска DuckDuckGo. Регион: %s",
-                region,
-            )
-            errors.append(region)
+                    if not url or url in seen_urls:
+                        continue
 
-    if errors:
-        raise RuntimeError(
-            "Поисковый сервис недоступен."
-        )
+                    item["href"] = url
+                    seen_urls.add(url)
+                    collected.append(item)
+
+                if collected:
+                    return collected[:max_results]
+
+            except Exception as error:
+                last_error = error
+
+                logger.warning(
+                    "Попытка %s/3, регион %s: %s",
+                    attempt + 1,
+                    region,
+                    error,
+                )
+
+        if attempt < 2:
+            import time
+            time.sleep(2)
+
+    if last_error:
+        raise last_error
 
     return []
 
