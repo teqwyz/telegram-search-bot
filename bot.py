@@ -5,6 +5,7 @@ import html
 import asyncio
 import logging
 import threading
+from difflib import SequenceMatcher
 
 from urllib.parse import (
     urlsplit,
@@ -44,17 +45,18 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v3"
+VERSION = "v4"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
-    "Исправлено меню команд Telegram.",
-    "Активирована команда /search.",
-    "Улучшено понимание поисковых запросов.",
-    "Сохранены категории поиска.",
+    "Добавлена бесплатная система понимания запросов.",
+    "Улучшено распознавание намерений пользователя.",
+    "Добавлена обработка разговорных формулировок.",
+    "Улучшено определение категорий поиска.",
+    "Оптимизированы поисковые запросы.",
+    "Сокращено количество обращений к поисковикам.",
     "Сохранена обработка ссылок Wikipedia.",
 ]
-
 
 logging.basicConfig(
     level=logging.INFO,
@@ -95,6 +97,7 @@ CATEGORIES = {
         "дискография", "текст песни", "lyrics", "song",
         "songs", "album", "music", "spotify",
         "яндекс музыка", "apple music", "soundcloud", "mp3",
+        "концерт", "гитарный рифф",
     ],
 
     "Видео": [
@@ -117,7 +120,7 @@ CATEGORIES = {
         "значение слова", "энциклопедия", "почему",
         "как работает", "как устроен", "объясни",
         "история", "факты о", "when", "why",
-        "what is", "who is",
+        "what is", "who is", "расскажи",
     ],
 
     "Карты": [
@@ -192,66 +195,67 @@ def understand_query(query):
 
     cleaned = original
 
-    # Убираем разговорные вступления.
+    # Разговорные вступления.
     prefixes = [
-        r"найди мне ",
-        r"найди ",
-        r"поищи мне ",
-        r"поищи ",
-        r"загугли ",
-        r"расскажи мне ",
-        r"расскажи ",
-        r"объясни мне ",
-        r"объясни ",
-        r"хочу узнать ",
-        r"мне нужно узнать ",
-        r"мне нужна информация о ",
-        r"подскажи ",
-        r"скажи мне ",
-        r"скажи ",
+        r"пожалуйста\s+",
+        r"можешь\s+",
+        r"можно\s+",
+        r"найди мне\s+",
+        r"найди\s+",
+        r"поищи мне\s+",
+        r"поищи\s+",
+        r"загугли\s+",
+        r"расскажи мне\s+",
+        r"расскажи\s+",
+        r"объясни мне\s+",
+        r"объясни\s+",
+        r"хочу узнать\s+",
+        r"мне нужно узнать\s+",
+        r"мне нужна информация о\s+",
+        r"подскажи мне\s+",
+        r"подскажи\s+",
+        r"скажи мне\s+",
+        r"скажи\s+",
     ]
 
     for pattern in prefixes:
         cleaned = re.sub(
-            pattern,
+            r"^" + pattern,
             "",
             cleaned,
             count=1,
             flags=re.IGNORECASE,
         )
 
-    intent = "general"
-    suffix = ""
-
-    # Определяем тип вопроса.
+    # Типы вопросов и поисковые уточнения.
     patterns = [
         (
-            r"^(?:кто такой|кто такая|кто такие)\s+",
+            r"^(?:кто такой|кто такая|кто такие|кто это)\s+",
             "person",
             "биография",
         ),
         (
-            r"^(?:что такое|что значит|значение слова)\s+",
+            r"^(?:что такое|что значит|что означает|значение слова)\s+",
             "definition",
             "определение",
         ),
         (
-            r"^(?:как работает|как устроен|принцип работы)\s+",
+            r"^(?:как работает|как устроен|как устроена|как устроено)\s+",
             "how",
             "принцип работы",
         ),
         (
-            r"^(?:почему|из-за чего)\s+",
+            r"^(?:почему|из-за чего|по какой причине)\s+",
             "why",
             "причины объяснение",
         ),
         (
-            r"^(?:когда вышел|когда появилась|дата выхода)\s+",
+            r"^(?:когда вышел|когда вышла|когда вышло|когда появилась|дата выхода)\s+",
             "date",
             "дата выхода",
         ),
         (
-            r"^(?:где находится|где расположен|местоположение)\s+",
+            r"^(?:где находится|где расположен|где расположена|местоположение)\s+",
             "location",
             "местоположение",
         ),
@@ -267,6 +271,9 @@ def understand_query(query):
         ),
     ]
 
+    intent = "general"
+    suffix = ""
+
     for pattern, detected_intent, detected_suffix in patterns:
         if re.search(pattern, cleaned, flags=re.IGNORECASE):
             cleaned = re.sub(
@@ -276,7 +283,6 @@ def understand_query(query):
                 count=1,
                 flags=re.IGNORECASE,
             )
-
             intent = detected_intent
             suffix = detected_suffix
             break
@@ -317,6 +323,44 @@ def build_smart_queries(query, detected):
         queries.append(original)
 
     return queries
+
+
+# =========================
+# ДОПОЛНИТЕЛЬНОЕ ПОНИМАНИЕ
+# =========================
+
+def improve_query(query):
+    """
+    Бесплатная обработка формулировок.
+    Не использует внешние API и не переписывает имена собственные.
+    """
+
+    query = normalize_query(query)
+
+    replacements = {
+        "в каком году вышел": "год выхода",
+        "в каком году появилась": "год появления",
+        "сколько лет": "возраст",
+        "кто создал": "создатель",
+        "кто основал": "основатель",
+        "где можно посмотреть": "смотреть",
+        "где можно скачать": "скачать",
+        "как называется": "название",
+        "какие есть": "список",
+        "расскажи историю": "история",
+    }
+
+    lowered = query.lower()
+
+    for phrase, replacement in replacements.items():
+        if lowered.startswith(phrase + " "):
+            remainder = query[len(phrase):].strip()
+            if remainder:
+                return normalize_query(
+                    replacement + " " + remainder
+                )
+
+    return query
 
 
 # =========================
@@ -461,7 +505,7 @@ def search_once(
     max_results=7,
     backend="auto",
 ):
-    with DDGS(timeout=25) as search:
+    with DDGS(timeout=15) as search:
         results = search.text(
             query,
             region=region,
@@ -485,65 +529,62 @@ def perform_web_search(query, detected, max_results=7):
     seen_urls = set()
     errors = []
 
-    backends = (
-        "auto",
-        "bing",
-        "brave",
-        "duckduckgo",
-        "google",
-        "yandex",
-    )
-
-    regions = (
-        "ru-ru",
-        "wt-wt",
-        "us-en",
-    )
+    # Сначала пробуем наиболее подходящие формулировки.
+    attempts = []
 
     for search_query in queries:
-        for backend in backends:
-            for region in regions:
-                try:
-                    logger.info(
-                        "Поиск: backend=%s, region=%s, query=%s",
-                        backend,
-                        region,
-                        search_query,
-                    )
+        attempts.append((search_query, "ru-ru", "auto"))
 
-                    results = search_once(
-                        search_query,
-                        region=region,
-                        max_results=max_results,
-                        backend=backend,
-                    )
+    # Затем пробуем международный поиск.
+    if queries:
+        attempts.append((queries[0], "wt-wt", "auto"))
 
-                    for item in results:
-                        item = dict(item)
+    # Резервные источники.
+    if queries:
+        attempts.append((queries[-1], "wt-wt", "bing"))
+        attempts.append((queries[-1], "wt-wt", "brave"))
 
-                        url = normalize_result_url(
-                            item.get("href", "")
-                        )
+    for search_query, region, backend in attempts:
+        try:
+            logger.info(
+                "Поиск: backend=%s, region=%s, query=%s",
+                backend,
+                region,
+                search_query,
+            )
 
-                        if not url or url in seen_urls:
-                            continue
+            results = search_once(
+                search_query,
+                region=region,
+                max_results=max_results,
+                backend=backend,
+            )
 
-                        item["href"] = url
-                        seen_urls.add(url)
-                        collected.append(item)
+            for item in results:
+                item = dict(item)
 
-                    if len(collected) >= max_results:
-                        return collected[:max_results]
+                url = normalize_result_url(
+                    item.get("href", "")
+                )
 
-                except Exception as error:
-                    logger.warning(
-                        "Источник %s недоступен в регионе %s: %s",
-                        backend,
-                        region,
-                        error,
-                    )
+                if not url or url in seen_urls:
+                    continue
 
-                    errors.append(error)
+                item["href"] = url
+                seen_urls.add(url)
+                collected.append(item)
+
+            if len(collected) >= max_results:
+                break
+
+        except Exception as error:
+            logger.warning(
+                "Источник %s недоступен в регионе %s: %s",
+                backend,
+                region,
+                error,
+            )
+            errors.append(error)
 
     if collected:
         return collected[:max_results]
@@ -601,12 +642,12 @@ async def execute_search(update, query):
     )
 
     try:
+        improved = improve_query(query)
         detected = smart_detect(query)
-        understood = understand_query(query)
 
         results = await asyncio.to_thread(
             perform_web_search,
-            query,
+            improved,
             detected,
             7,
         )
@@ -617,6 +658,8 @@ async def execute_search(update, query):
                 "Попробуйте изменить формулировку."
             )
             return
+
+        understood = understand_query(query)
 
         category = (
             " · ".join(detected)
@@ -631,6 +674,8 @@ async def execute_search(update, query):
             f"{html.escape(query)}\n\n"
             f"<b>КАТЕГОРИЯ</b>\n"
             f"{html.escape(category)}\n\n"
+            f"<b>ТИП ЗАПРОСА</b>\n"
+            f"{html.escape(understood['intent'])}\n\n"
             f"<b>РЕЗУЛЬТАТОВ: {len(results)}</b>\n\n"
             "━━━━━━━━━━━━━━━━━━\n"
             "<b>РЕЗУЛЬТАТЫ ПОИСКА</b>\n\n"
@@ -788,8 +833,9 @@ async def help_command(
 
 ВОЗМОЖНОСТИ
 
-Интеллектуальная обработка запросов.
-Определение намерения пользователя.
+Бесплатная обработка запросов.
+Распознавание намерений пользователя.
+Обработка разговорных формулировок.
 Автоматическое определение категории.
 До семи результатов.
 Обработка ссылок Wikipedia.
