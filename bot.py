@@ -1,4 +1,3 @@
-
 import os
 import re
 import html
@@ -27,8 +26,6 @@ from telegram import (
 )
 
 from telegram.constants import ParseMode
-from telegram.error import TelegramError
-
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -55,6 +52,7 @@ CHANGELOG = [
     "Улучшен интеллектуальный поиск.",
     "Сохранены категории поиска.",
     "Сохранена обработка ссылок Wikipedia.",
+    "Добавлена повторная попытка поиска.",
 ]
 
 
@@ -333,7 +331,7 @@ def normalize_result_url(url):
 # =========================
 
 def search_once(query, region="wt-wt", max_results=7):
-    with DDGS(timeout=20) as search:
+    with DDGS(timeout=25) as search:
         results = search.text(
             query,
             region=region,
@@ -345,35 +343,50 @@ def search_once(query, region="wt-wt", max_results=7):
 
 
 def perform_web_search(query, detected, max_results=7):
-    try:
-        results = search_once(
-            normalize_query(query),
-            region="wt-wt",
-            max_results=max_results,
-        )
+    query = normalize_query(query)
+    errors = []
 
-        collected = []
-        seen_urls = set()
-
-        for item in results:
-            item = dict(item)
-
-            url = normalize_result_url(
-                item.get("href", "")
+    for region in ("wt-wt", "us-en"):
+        try:
+            results = search_once(
+                query,
+                region=region,
+                max_results=max_results,
             )
 
-            if not url or url in seen_urls:
-                continue
+            collected = []
+            seen_urls = set()
 
-            item["href"] = url
-            seen_urls.add(url)
-            collected.append(item)
+            for item in results:
+                item = dict(item)
 
-        return collected[:max_results]
+                url = normalize_result_url(
+                    item.get("href", "")
+                )
 
-    except Exception:
-        logger.exception("Ошибка поиска DuckDuckGo")
-        raise
+                if not url or url in seen_urls:
+                    continue
+
+                item["href"] = url
+                seen_urls.add(url)
+                collected.append(item)
+
+            if collected:
+                return collected[:max_results]
+
+        except Exception:
+            logger.exception(
+                "Ошибка поиска DuckDuckGo. Регион: %s",
+                region,
+            )
+            errors.append(region)
+
+    if errors:
+        raise RuntimeError(
+            "Поисковый сервис недоступен."
+        )
+
+    return []
 
 
 # =========================
@@ -604,7 +617,6 @@ async def help_command(
 
 Интеллектуальный поиск.
 Автоматическое определение категории.
-Уточнение поискового запроса.
 До семи результатов.
 Обработка ссылок Wikipedia.
 
@@ -767,32 +779,25 @@ async def set_bot_commands(application: Application):
         BotCommand("updates", "История обновлений"),
     ]
 
-    # Удаляем старые списки команд.
-    await application.bot.delete_my_commands(
-        scope=BotCommandScopeDefault()
-    )
+    scopes = [
+        BotCommandScopeDefault(),
+        BotCommandScopeAllPrivateChats(),
+        BotCommandScopeAllGroupChats(),
+    ]
 
-    await application.bot.delete_my_commands(
-        scope=BotCommandScopeAllPrivateChats()
-    )
+    for scope in scopes:
+        await application.bot.delete_my_commands(
+            scope=scope
+        )
 
-    await application.bot.delete_my_commands(
-        scope=BotCommandScopeAllGroupChats()
-    )
-
-    # Устанавливаем актуальное меню.
-    await application.bot.set_my_commands(
-        commands,
-        scope=BotCommandScopeDefault()
-    )
-
-    await application.bot.set_my_commands(
-        commands,
-        scope=BotCommandScopeAllPrivateChats()
-    )
+    for scope in scopes:
+        await application.bot.set_my_commands(
+            commands,
+            scope=scope,
+        )
 
     logger.info(
-        "Меню команд обновлено. /settings удалена, /search активна."
+        "Меню команд обновлено."
     )
 
 
