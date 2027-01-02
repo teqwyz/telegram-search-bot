@@ -181,23 +181,33 @@ def perform_web_search(query):
 # КОМАНДА /START
 # =========================
 
+
 async def start_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
     await update.message.reply_text(
-        f"""Telegram Search Bot {VERSION}
-
-Информация. Без лишнего шума.
-
-Отправьте запрос — система найдёт подходящие материалы в интернете.
-
-Пять результатов.
-Прямые ссылки.
-Краткие описания.
-
-Просто ищите."""
+        f"Telegram Search Bot {VERSION}\n\n"
+        "Информация. Без лишнего шума.\n\n"
+        "Отправьте запрос — система найдёт "
+        "подходящие материалы в интернете.\n\n"
+        "Пять результатов.\n"
+        "Прямые ссылки.\n"
+        "Краткие описания."
     )
+
+    with open("wallpaper_durov.jpg", "rb") as photo:
+        await update.message.reply_photo(
+            photo=photo,
+            caption="Durov Minimalism"
+        )
+
+    with open("wallpaper_search.jpg", "rb") as photo:
+        await update.message.reply_photo(
+            photo=photo,
+            caption="Telegram Search"
+        )
+
 
 
 # =========================
