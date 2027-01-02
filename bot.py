@@ -486,14 +486,21 @@ async def settings_command(
 # ИСПРАВЛЕННЫЙ ОБРАБОТЧИК НАСТРОЕК
 # =========================
 
+
 async def settings_callback(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
     query = update.callback_query
 
-    if not query or not query.from_user:
+    if not query:
         return
+
+    # Подтверждаем нажатие сразу
+    try:
+        await query.answer()
+    except Exception:
+        logger.exception("Не удалось подтвердить нажатие")
 
     data = query.data or ""
 
@@ -506,27 +513,16 @@ async def settings_callback(
         settings = get_user_settings(user_id)
 
         if data == "settings:close":
-            await query.answer()
-            await query.edit_message_text(
-                "Настройки закрыты."
-            )
+            await query.edit_message_text("Настройки закрыты.")
             return
 
-        if data.startswith("settings:count:"):
+        elif data.startswith("settings:count:"):
             try:
                 count = int(data.split(":")[2])
             except (ValueError, IndexError):
-                await query.answer(
-                    "Некорректное значение.",
-                    show_alert=True,
-                )
                 return
 
             if count not in (3, 5, 10):
-                await query.answer(
-                    "Недопустимое количество.",
-                    show_alert=True,
-                )
                 return
 
             settings["result_count"] = count
@@ -538,10 +534,7 @@ async def settings_callback(
             reset_user_settings(user_id)
 
         else:
-            await query.answer()
             return
-
-        await query.answer()
 
         if data != "settings:reset":
             save_user_settings(
@@ -552,29 +545,26 @@ async def settings_callback(
 
         settings = get_user_settings(user_id)
 
-        try:
-            await query.edit_message_text(
-                settings_text(settings),
-                reply_markup=settings_keyboard(settings),
-            )
-
-        except BadRequest as error:
-            if "Message is not modified" not in str(error):
-                raise
-
-    except Exception:
-        logger.exception(
-            "Ошибка обработки кнопки настроек"
+        await query.edit_message_text(
+            settings_text(settings),
+            reply_markup=settings_keyboard(settings),
         )
 
-        try:
-            await query.message.reply_text(
-                "Не удалось изменить настройки. Попробуйте ещё раз."
-            )
-        except Exception:
-            logger.exception(
-                "Не удалось отправить сообщение об ошибке"
-            )
+    except BadRequest as error:
+        if "Message is not modified" not in str(error):
+            logger.exception("Ошибка Telegram при обновлении настроек")
+
+    except Exception:
+        logger.exception("Ошибка обработчика настроек")
+
+        if query.message:
+            try:
+                await query.message.reply_text(
+                    "Ошибка при изменении настроек. Проверьте логи бота."
+                )
+            except Exception:
+                logger.exception("Не удалось отправить сообщение об ошибке")
+
 
 
 # =========================
