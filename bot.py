@@ -42,10 +42,11 @@ VERSION = "v3"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
-    "Добавлена система обновлений.",
-    "Добавлена команда /updates.",
-    "Обновлена информация о проекте.",
-    "Улучшена структура команд бота.",
+    "Добавлен интеллектуальный поиск.",
+    "Добавлено автоматическое определение категорий.",
+    "Добавлен альтернативный поиск при малом количестве результатов.",
+    "Добавлено удаление повторяющихся ссылок.",
+    "Обновлена система поиска.",
 ]
 
 logger = logging.getLogger(__name__)
@@ -127,6 +128,38 @@ CATEGORIES = {
 
 
 # =========================
+# ПОДСКАЗКИ ДЛЯ ПОИСКА
+# =========================
+
+SEARCH_HINTS = {
+    "Музыка": "музыка исполнитель альбом",
+    "Видео": "видео фильм трейлер",
+    "Товары": "характеристики сравнение отзывы",
+    "Знания": "объяснение информация",
+    "Карты": "карта адрес расположение",
+    "Новости": "последние новости события",
+}
+
+
+# =========================
+# НОРМАЛИЗАЦИЯ ЗАПРОСА
+# =========================
+
+def normalize_query(query):
+    query = query.strip()
+    query = re.sub(r"\s+", " ", query)
+
+    query = (
+        query
+        .replace("“", '"')
+        .replace("”", '"')
+        .replace("’", "'")
+    )
+
+    return query
+
+
+# =========================
 # ОПРЕДЕЛЕНИЕ КАТЕГОРИИ
 # =========================
 
@@ -166,16 +199,81 @@ def smart_detect(query):
 # ПОИСК В ИНТЕРНЕТЕ
 # =========================
 
-def perform_web_search(query):
+def perform_web_search(query, max_results=8):
     with DDGS(timeout=18) as search:
         results = search.text(
             query,
             region="wt-wt",
             safesearch="moderate",
-            max_results=5,
+            max_results=max_results,
         )
 
         return list(results)
+
+
+# =========================
+# УДАЛЕНИЕ ПОВТОРНЫХ ССЫЛОК
+# =========================
+
+def remove_duplicates(results):
+    unique_results = []
+    seen_urls = set()
+
+    for item in results:
+        url = item.get("href", "")
+
+        if not url:
+            continue
+
+        normalized_url = url.rstrip("/").lower()
+
+        if normalized_url in seen_urls:
+            continue
+
+        seen_urls.add(normalized_url)
+        unique_results.append(item)
+
+    return unique_results
+
+
+# =========================
+# УМНЫЙ ПОИСК
+# =========================
+
+def smart_search(query):
+    query = normalize_query(query)
+
+    detected = smart_detect(query)
+
+    # Первый поиск — по исходному запросу.
+    results = perform_web_search(query)
+
+    results = remove_duplicates(results)
+
+    # Если результатов мало, пробуем уточнённый запрос.
+    if len(results) < 3 and detected:
+        main_category = detected[0]
+        hint = SEARCH_HINTS.get(main_category)
+
+        if hint:
+            alternative_query = f"{query} {hint}"
+
+            if alternative_query.lower() != query.lower():
+                try:
+                    alternative_results = perform_web_search(
+                        alternative_query,
+                        max_results=5,
+                    )
+
+                    results.extend(alternative_results)
+                    results = remove_duplicates(results)
+
+                except Exception:
+                    logger.exception(
+                        "Ошибка альтернативного поиска"
+                    )
+
+    return results[:5], detected
 
 
 # =========================
@@ -195,8 +293,8 @@ async def start_command(
 Информация без границ.
 
 Поиск информации в интернете.
-Минималистичный интерфейс.
-Никаких лишних функций.
+Интеллектуальное определение категорий.
+Автоматическое уточнение запросов.
 
 Отправьте запрос.
 
@@ -222,7 +320,10 @@ async def start_command(
                     caption=caption,
                 )
         except FileNotFoundError:
-            logger.warning("Файл не найден: %s", filename)
+            logger.warning(
+                "Файл не найден: %s",
+                filename,
+            )
 
 
 # =========================
@@ -243,7 +344,9 @@ async def help_command(
 
 Поиск информации в интернете.
 Автоматическое определение категории.
-Пять результатов с описаниями и ссылками.
+Уточнение поисковых запросов.
+Удаление повторяющихся ссылок.
+Пять результатов с описаниями.
 
 КОМАНДЫ
 
@@ -365,6 +468,7 @@ async def admin_command(
 
 СОСТОЯНИЕ: РАБОТАЕТ
 ПОИСКОВАЯ СИСТЕМА: АКТИВНА
+УМНЫЙ ПОИСК: АКТИВЕН
 КАТЕГОРИЙ: {len(CATEGORIES)}
 
 АДМИНИСТРАТОР: ПОДТВЕРЖДЁН
@@ -384,7 +488,7 @@ async def handle_message(
     if not update.message or not update.message.text:
         return
 
-    query = update.message.text.strip()
+    query = normalize_query(update.message.text)
 
     if not query:
         return
@@ -396,12 +500,12 @@ async def handle_message(
         return
 
     status = await update.message.reply_text(
-        "Выполняется поиск..."
+        "Анализирую запрос и выполняю поиск..."
     )
 
     try:
-        results = await asyncio.to_thread(
-            perform_web_search,
+        results, detected = await asyncio.to_thread(
+            smart_search,
             query,
         )
 
@@ -411,8 +515,6 @@ async def handle_message(
                 "Попробуйте изменить формулировку."
             )
             return
-
-        detected = smart_detect(query)
 
         category = (
             " · ".join(detected)
@@ -471,7 +573,7 @@ async def handle_message(
 
         response += (
             "━━━━━━━━━━━━━━━━━━\n"
-            f"<i>Поиск: DuckDuckGo · {VERSION}</i>"
+            f"<i>Умный поиск · DuckDuckGo · {VERSION}</i>"
         )
 
         await status.edit_text(
