@@ -42,23 +42,27 @@ from telegram.ext import (
 # =========================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_USERNAME = "teqwyz_2027"
+ADMIN_USERNAME = os.getenv(
+    "ADMIN_USERNAME",
+    "teqwyz_2027",
+).strip().lstrip("@").casefold()
+
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v6.1"
-RELEASE_DATE = "2 января 2027"
+VERSION = "v3.0.1"
+RELEASE_DATE = "January 2, 2027"
 
 CHANGELOG = [
-    "Исправлена работа поисковых источников.",
-    "Удалены неподдерживаемые Bing и Brave.",
-    "Улучшен поиск на русском языке.",
-    "Улучшен поиск на английском языке.",
-    "Добавлена обработка смешанных языков.",
-    "Улучшено определение намерений пользователя.",
-    "Оптимизировано количество поисковых запросов.",
-    "Улучшена обработка тайм-аутов.",
-    "Улучшено ранжирование результатов.",
-    "Улучшено удаление повторяющихся ссылок.",
+    "Fixed administrator command visibility.",
+    "Improved administrator access verification.",
+    "Improved Russian-language search.",
+    "Improved English-language search.",
+    "Added fallback search backend.",
+    "Improved multilingual query processing.",
+    "Improved search result ranking.",
+    "Improved duplicate result filtering.",
+    "Improved URL normalization.",
+    "Updated the bot interface to English.",
 ]
 
 logging.basicConfig(
@@ -94,7 +98,7 @@ def run_flask():
 # =========================
 
 CATEGORIES = {
-    "Музыка": [
+    "Music": [
         "песня", "песни", "трек", "треклист", "музыка",
         "альбом", "слушать", "исполнитель", "группа",
         "дискография", "текст песни", "lyrics", "song",
@@ -104,7 +108,7 @@ CATEGORIES = {
         "discography", "playlist", "guitar riff",
     ],
 
-    "Видео": [
+    "Video": [
         "видео", "ютуб", "youtube", "фильм", "фильмы",
         "кино", "сериал", "серия", "трейлер", "смотреть",
         "видеоклип", "video", "movie", "movies", "series",
@@ -112,7 +116,7 @@ CATEGORIES = {
         "cinema", "episode", "documentary", "short film",
     ],
 
-    "Товары": [
+    "Products": [
         "купить", "цена", "стоимость", "заказать",
         "товар", "магазин", "сколько стоит", "где купить",
         "сравнить цены", "отзывы", "ozon",
@@ -122,7 +126,7 @@ CATEGORIES = {
         "how much does", "product comparison",
     ],
 
-    "Знания": [
+    "Knowledge": [
         "кто такой", "кто такая", "кто такие",
         "что такое", "биография", "определение",
         "значение слова", "энциклопедия", "почему",
@@ -134,7 +138,7 @@ CATEGORIES = {
         "explain", "tell me about", "how it works",
     ],
 
-    "Карты": [
+    "Maps": [
         "где находится", "адрес", "рядом",
         "как добраться", "карта", "маршрут",
         "местоположение", "построить маршрут",
@@ -145,7 +149,7 @@ CATEGORIES = {
         "near me", "distance to", "coordinates",
     ],
 
-    "Новости": [
+    "News": [
         "новости", "события", "сейчас", "сегодня",
         "последние события", "что произошло",
         "последние новости", "свежие новости",
@@ -234,16 +238,16 @@ def detect_language(query):
     if russian == 0 and english == 0:
         return "unknown"
 
-    if russian and english:
-        if russian >= english * 1.5:
-            return "ru"
+    if russian and not english:
+        return "ru"
 
-        if english >= russian * 1.5:
-            return "en"
+    if english and not russian:
+        return "en"
 
-        return "mixed"
+    if russian >= english:
+        return "ru"
 
-    return "ru" if russian else "en"
+    return "en"
 
 
 def get_search_regions(language):
@@ -252,9 +256,6 @@ def get_search_regions(language):
 
     if language == "en":
         return ["us-en", "uk-en", "wt-wt"]
-
-    if language == "mixed":
-        return ["ru-ru", "us-en", "wt-wt"]
 
     return ["wt-wt", "ru-ru", "us-en"]
 
@@ -359,7 +360,6 @@ def understand_query(query):
             "person",
             "biography",
         ),
-
         (
             r"^(?:что такое|что значит|что означает|значение слова)\s+",
             "definition",
@@ -370,7 +370,6 @@ def understand_query(query):
             "definition",
             "definition meaning",
         ),
-
         (
             r"^(?:как работает|как устроен|как устроена|как устроено)\s+",
             "how",
@@ -381,7 +380,6 @@ def understand_query(query):
             "how",
             "how it works explanation",
         ),
-
         (
             r"^(?:почему|из-за чего|по какой причине)\s+",
             "why",
@@ -392,7 +390,6 @@ def understand_query(query):
             "why",
             "reasons explanation",
         ),
-
         (
             r"^(?:в каком году вышел|в каком году вышла|когда вышел|когда вышла|когда вышло|когда появилась|дата выхода)\s+",
             "date",
@@ -403,7 +400,6 @@ def understand_query(query):
             "date",
             "release date",
         ),
-
         (
             r"^(?:где находится|где расположен|где расположена|местоположение)\s+",
             "location",
@@ -414,7 +410,6 @@ def understand_query(query):
             "location",
             "location",
         ),
-
         (
             r"^(?:сколько стоит|какая цена|цена на)\s+",
             "price",
@@ -425,7 +420,6 @@ def understand_query(query):
             "price",
             "price cost",
         ),
-
         (
             r"^(?:последние новости|свежие новости|новости о)\s+",
             "news",
@@ -522,9 +516,10 @@ def improve_query(query):
 def build_smart_queries(query, detected=None):
     understood = understand_query(query)
 
+    # Keep the original wording first.
     candidates = [
-        understood["search"],
         understood["original"],
+        understood["search"],
         improve_query(understood["original"]),
     ]
 
@@ -533,7 +528,7 @@ def build_smart_queries(query, detected=None):
 
     for candidate in candidates:
         candidate = normalize_query(candidate)
-        key = candidate.lower()
+        key = candidate.casefold()
 
         if candidate and key not in seen:
             queries.append(candidate)
@@ -622,7 +617,6 @@ def normalize_result_url(url):
             if (
                 len(ascii_host) > 253
                 or ascii_host.startswith(".")
-                or ascii_host.endswith(".")
                 or ".." in ascii_host
             ):
                 return ""
@@ -653,7 +647,7 @@ def normalize_result_url(url):
         return ""
 
     except Exception:
-        logger.warning("Ошибка обработки ссылки.")
+        logger.warning("URL normalization failed.")
         return ""
 
 
@@ -666,25 +660,34 @@ def search_once(
     region="ru-ru",
     max_results=10,
 ):
-    try:
-        with DDGS(timeout=15) as search:
-            results = search.text(
-                query,
-                region=region,
-                max_results=max_results,
-                backend="auto",
+    # First try DuckDuckGo directly.
+    # If it fails, retry with automatic backend selection.
+    backends = ["duckduckgo", "auto"]
+
+    for backend in backends:
+        try:
+            with DDGS(timeout=15) as search:
+                results = search.text(
+                    query,
+                    region=region,
+                    max_results=max_results,
+                    backend=backend,
+                )
+
+                results = list(results or [])
+
+                if results:
+                    return results
+
+        except Exception as error:
+            logger.warning(
+                "Search backend failed | backend=%s | region=%s | error=%s",
+                backend,
+                region,
+                error,
             )
 
-            return list(results or [])
-
-    except Exception as error:
-        logger.warning(
-            "Search failed | region=%s | query=%s | error=%s",
-            region,
-            query,
-            error,
-        )
-        return []
+    return []
 
 
 # =========================
@@ -781,18 +784,15 @@ def perform_web_search(query, detected=None, max_results=7):
     queries = build_smart_queries(query, detected)
     regions = get_search_regions(language)
 
-    # Сначала основной запрос.
-    # Затем дополнительные варианты, если результатов мало.
     attempts = []
 
+    # Search the original query in the relevant regions first.
     for region in regions:
         attempts.append((queries[0], region))
 
-    if len(queries) > 1:
-        attempts.append((queries[1], regions[0]))
-
-    if len(queries) > 2:
-        attempts.append((queries[2], regions[0]))
+    # Then try improved query variations.
+    for extra_query in queries[1:]:
+        attempts.append((extra_query, regions[0]))
 
     collected = []
     seen_urls = set()
@@ -832,7 +832,6 @@ def perform_web_search(query, detected=None, max_results=7):
             seen_urls.add(url)
             collected.append(item)
 
-        # Не продолжаем поиск без необходимости.
         if len(collected) >= max_results * 2:
             break
 
@@ -887,18 +886,18 @@ async def execute_search(update, query):
 
     if not query:
         await update.message.reply_text(
-            "Напишите поисковый запрос."
+            "Please enter a search query."
         )
         return
 
     if len(query) > 400:
         await update.message.reply_text(
-            "Запрос слишком длинный. Максимум — 400 символов."
+            "Your query is too long. Maximum length: 400 characters."
         )
         return
 
     status = await update.message.reply_text(
-        "Определяю язык и выполняю поиск..."
+        "Understanding your query and searching the web..."
     )
 
     try:
@@ -914,56 +913,72 @@ async def execute_search(update, query):
 
         if not results:
             await status.edit_text(
-                "По запросу ничего не найдено.\n\n"
-                "Попробуйте изменить формулировку "
-                "или повторить поиск позже."
+                "No results found.\n\n"
+                "Try changing your search query "
+                "or try again later."
             )
             return
 
         category = (
             " · ".join(detected)
             if detected
-            else "Общий поиск"
+            else "General search"
         )
 
         language_names = {
-            "ru": "Русский",
+            "ru": "Russian",
             "en": "English",
-            "mixed": "Русский + English",
-            "unknown": "Не определён",
+            "unknown": "Undetermined",
         }
 
         language_name = language_names.get(
             understood["language"],
-            "Не определён",
+            "Russian / English",
+        )
+
+        intent_names = {
+            "general": "General search",
+            "person": "Person",
+            "definition": "Definition",
+            "how": "How it works",
+            "why": "Explanation",
+            "date": "Date",
+            "location": "Location",
+            "price": "Price",
+            "news": "News",
+        }
+
+        intent_name = intent_names.get(
+            understood["intent"],
+            "General search",
         )
 
         response = (
             "TELEGRAM SEARCH\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
-            f"<b>ЗАПРОС</b>\n"
+            f"<b>QUERY</b>\n"
             f"{html.escape(query)}\n\n"
-            f"<b>ЯЗЫК</b>\n"
+            f"<b>LANGUAGE</b>\n"
             f"{html.escape(language_name)}\n\n"
-            f"<b>КАТЕГОРИЯ</b>\n"
+            f"<b>CATEGORY</b>\n"
             f"{html.escape(category)}\n\n"
-            f"<b>ТИП ЗАПРОСА</b>\n"
-            f"{html.escape(understood['intent'])}\n\n"
-            f"<b>РЕЗУЛЬТАТОВ: {len(results)}</b>\n\n"
+            f"<b>QUERY TYPE</b>\n"
+            f"{html.escape(intent_name)}\n\n"
+            f"<b>RESULTS: {len(results)}</b>\n\n"
             "━━━━━━━━━━━━━━━━━━\n"
-            "<b>РЕЗУЛЬТАТЫ ПОИСКА</b>\n\n"
+            "<b>SEARCH RESULTS</b>\n\n"
         )
 
         count = 0
 
         for item in results:
             title = clean_result_text(
-                item.get("title") or "Без названия",
+                item.get("title") or "Untitled",
                 150,
             )
 
             description = clean_result_text(
-                item.get("body") or "Описание отсутствует.",
+                item.get("body") or "No description available.",
                 220,
             )
 
@@ -992,13 +1007,13 @@ async def execute_search(update, query):
 
         if count == 0:
             await status.edit_text(
-                "Не удалось получить корректные ссылки."
+                "Could not retrieve valid search links."
             )
             return
 
         response += (
             "━━━━━━━━━━━━━━━━━━\n"
-            f"<i>DuckDuckGo · Telegram Search {VERSION}</i>"
+            f"<i>Web Search · Telegram Search {VERSION}</i>"
         )
 
         await status.edit_text(
@@ -1008,11 +1023,11 @@ async def execute_search(update, query):
         )
 
     except Exception:
-        logger.exception("Ошибка поискового запроса")
+        logger.exception("Search request failed.")
 
         await status.edit_text(
-            "Поиск временно недоступен.\n\n"
-            "Попробуйте повторить запрос позже."
+            "Search is temporarily unavailable.\n\n"
+            "Please try again later."
         )
 
 
@@ -1029,31 +1044,28 @@ async def start_command(update, context):
 
 Information without borders.
 
-Информация без границ.
-
 Bilingual internet search.
-Поиск на русском и английском.
+Russian and English are supported.
 
 Automatic language detection.
-Автоматическое определение языка.
+Smart query processing.
+Relevant search results.
 
-Отправьте поисковый запрос.
+Send a message to start searching.
 
-Send your search query.
+Use /search for an advanced search.
 
-Используйте /search для расширенного поиска.
-
-Simply. Fast. Free."""
+Simple. Fast. Free."""
     )
 
     for filename, caption in [
         (
             "wallpaper_durov.JPG",
-            "Простота — высшая форма совершенства.",
+            "Simplicity is the ultimate sophistication.",
         ),
         (
             "wallpaper_search.JPG",
-            "Информация должна быть доступна каждому.",
+            "Information should be accessible to everyone.",
         ),
     ]:
         try:
@@ -1064,7 +1076,7 @@ Simply. Fast. Free."""
                 )
 
         except FileNotFoundError:
-            logger.warning("Файл не найден: %s", filename)
+            logger.warning("File not found: %s", filename)
 
 
 # =========================
@@ -1079,10 +1091,11 @@ async def search_command(update, context):
 
     if not query:
         await update.message.reply_text(
-            "Использование:\n/search запрос\n\n"
-            "Usage:\n/search query\n\n"
-            "Например:\n/search история Metallica\n"
-            "Example:\n/search Metallica history"
+            "Usage:\n"
+            "/search query\n\n"
+            "Example:\n"
+            "/search Metallica history\n"
+            "/search история Metallica"
         )
         return
 
@@ -1100,38 +1113,28 @@ async def help_command(update, context):
     await update.message.reply_text(
         f"""TELEGRAM SEARCH {VERSION}
 
-ВОЗМОЖНОСТИ / FEATURES
+FEATURES
 
-Русский и английский языки.
 Russian and English support.
-
-Автоматическое определение языка.
 Automatic language detection.
-
-Распознавание намерений.
+Smart query processing.
 Intent recognition.
-
-Ранжирование результатов.
 Search result ranking.
+Duplicate result removal.
+Up to seven search results.
 
-Удаление повторяющихся результатов.
-Duplicate removal.
+COMMANDS
 
-До семи результатов.
-Up to seven results.
+/start — Start the bot
+/search — Search the web
+/help — Help
+/about — About the project
+/updates — Update history
+/admin — Administrator panel
 
-КОМАНДЫ / COMMANDS
+Send any message to start searching.
 
-/start — Запуск / Start
-/search — Поиск / Search
-/help — Помощь / Help
-/about — О проекте / About
-/updates — Обновления / Updates
-/admin — Администратор / Admin
-
-Отправьте сообщение, чтобы начать поиск.
-
-Send a message to start searching."""
+You can write in Russian or English."""
     )
 
 
@@ -1146,24 +1149,17 @@ async def about_command(update, context):
     await update.message.reply_text(
         f"""TELEGRAM SEARCH {VERSION}
 
-О ПРОЕКТЕ / ABOUT
-
-Независимый поисковый инструмент
-с интерфейсом Telegram.
+ABOUT
 
 An independent search tool
 with a Telegram interface.
 
-НАШИ ПРИНЦИПЫ / OUR PRINCIPLES
+OUR PRINCIPLES
 
-Свободный доступ к информации.
 Free access to information.
-
-Минимализм. Minimalism.
-Скорость. Speed.
-Удобство. Convenience.
-
-Технологии должны служить людям.
+Minimalism.
+Speed.
+Convenience.
 
 Technology should serve people."""
     )
@@ -1184,19 +1180,32 @@ async def updates_command(update, context):
     await update.message.reply_text(
         f"""TELEGRAM SEARCH
 
-ИНФОРМАЦИЯ ОБ ОБНОВЛЕНИИ
+UPDATE INFORMATION
 
-ВЕРСИЯ: {VERSION}
-ДАТА: {RELEASE_DATE}
+VERSION: {VERSION}
+DATE: {RELEASE_DATE}
 
-ЧТО НОВОГО
+WHAT'S NEW
 
 {changes}
 
 ━━━━━━━━━━━━━━━━━━
 
-Простота. Скорость. Свобода."""
+Simplicity. Speed. Freedom."""
     )
+
+
+# =========================
+# ADMIN CHECK
+# =========================
+
+def is_admin(user):
+    if not user:
+        return False
+
+    username = (user.username or "").strip().lstrip("@").casefold()
+
+    return username == ADMIN_USERNAME
 
 
 # =========================
@@ -1207,22 +1216,21 @@ async def admin_command(update, context):
     if not update.message or not update.effective_user:
         return
 
-    username = update.effective_user.username or ""
-
-    if username.lower() != ADMIN_USERNAME.lower():
+    if not is_admin(update.effective_user):
         await update.message.reply_text(
-            "Доступ запрещён."
+            "Access denied."
         )
         return
 
+    # Make the admin command visible in this private chat.
     await context.bot.set_my_commands(
         [
-            BotCommand("start", "Запуск"),
-            BotCommand("search", "Поиск в интернете"),
-            BotCommand("help", "Помощь"),
-            BotCommand("about", "О проекте"),
-            BotCommand("updates", "История обновлений"),
-            BotCommand("admin", "Панель администратора"),
+            BotCommand("start", "Start the bot"),
+            BotCommand("search", "Search the web"),
+            BotCommand("help", "Help"),
+            BotCommand("about", "About the project"),
+            BotCommand("updates", "Update history"),
+            BotCommand("admin", "Administrator panel"),
         ],
         scope=BotCommandScopeChat(
             chat_id=update.effective_chat.id
@@ -1232,18 +1240,18 @@ async def admin_command(update, context):
     await update.message.reply_text(
         f"""TELEGRAM SEARCH
 
-ПАНЕЛЬ УПРАВЛЕНИЯ
+ADMINISTRATOR PANEL
 
-ВЕРСИЯ: {VERSION}
+VERSION: {VERSION}
 
-СОСТОЯНИЕ: РАБОТАЕТ
-ПОИСКОВАЯ СИСТЕМА: АКТИВНА
-ЯЗЫКИ: RU / EN
-КАТЕГОРИЙ: {len(CATEGORIES)}
+STATUS: ONLINE
+SEARCH ENGINE: ACTIVE
+LANGUAGES: RU / EN
+CATEGORIES: {len(CATEGORIES)}
 
-АДМИНИСТРАТОР: ПОДТВЕРЖДЁН
+ADMINISTRATOR: VERIFIED
 
-Все системы работают штатно."""
+All systems are operational."""
     )
 
 
@@ -1267,13 +1275,15 @@ async def handle_message(update, context):
 
 async def set_bot_commands(application):
     commands = [
-        BotCommand("start", "Запуск / Start"),
-        BotCommand("search", "Поиск / Search"),
-        BotCommand("help", "Помощь / Help"),
-        BotCommand("about", "О проекте / About"),
-        BotCommand("updates", "Обновления / Updates"),
+        BotCommand("start", "Start the bot"),
+        BotCommand("search", "Search the web"),
+        BotCommand("help", "Help"),
+        BotCommand("about", "About the project"),
+        BotCommand("updates", "Update history"),
+        BotCommand("admin", "Administrator panel"),
     ]
 
+    # Clear previous command lists.
     await application.bot.delete_my_commands(
         scope=BotCommandScopeDefault()
     )
@@ -1286,17 +1296,19 @@ async def set_bot_commands(application):
         scope=BotCommandScopeAllGroupChats()
     )
 
+    # Set commands for the default menu.
     await application.bot.set_my_commands(
         commands,
         scope=BotCommandScopeDefault()
     )
 
+    # Set commands for private chats.
     await application.bot.set_my_commands(
         commands,
         scope=BotCommandScopeAllPrivateChats()
     )
 
-    logger.info("Меню команд обновлено.")
+    logger.info("Bot command menu updated.")
 
 
 # =========================
@@ -1305,7 +1317,7 @@ async def set_bot_commands(application):
 
 async def error_handler(update, context):
     logger.error(
-        "Необработанная ошибка",
+        "Unhandled error",
         exc_info=context.error,
     )
 
@@ -1317,8 +1329,8 @@ async def error_handler(update, context):
 def main():
     if not BOT_TOKEN:
         raise RuntimeError(
-            "Токен бота не найден. "
-            "Добавьте BOT_TOKEN в переменные окружения."
+            "Bot token not found. "
+            "Add BOT_TOKEN to environment variables."
         )
 
     threading.Thread(
@@ -1367,7 +1379,7 @@ def main():
     application.add_error_handler(error_handler)
 
     logger.info(
-        "Telegram Search Bot %s запущен.",
+        "Telegram Search Bot %s started.",
         VERSION,
     )
 
