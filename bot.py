@@ -44,7 +44,7 @@ ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
 DB_PATH = os.getenv("DB_PATH", "bot_settings.db")
 
-VERSION = "v4"
+VERSION = "v3"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
