@@ -19,7 +19,6 @@ from ddgs import DDGS
 from flask import Flask
 
 from telegram import (
-    Update,
     BotCommand,
     BotCommandScopeDefault,
     BotCommandScopeAllPrivateChats,
@@ -32,7 +31,6 @@ from telegram.ext import (
     Application,
     CommandHandler,
     MessageHandler,
-    ContextTypes,
     filters,
 )
 
@@ -42,6 +40,7 @@ from telegram.ext import (
 # =========================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+
 ADMIN_USERNAME = os.getenv(
     "ADMIN_USERNAME",
     "teqwyz_2027",
@@ -49,20 +48,20 @@ ADMIN_USERNAME = os.getenv(
 
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v3.0.1"
+VERSION = "v3.1.0"
 RELEASE_DATE = "January 2, 2027"
 
 CHANGELOG = [
-    "Fixed administrator command visibility.",
-    "Improved administrator access verification.",
-    "Improved Russian-language search.",
-    "Improved English-language search.",
-    "Added fallback search backend.",
-    "Improved multilingual query processing.",
-    "Improved search result ranking.",
+    "Rebuilt multilingual search processing.",
+    "Improved Russian query understanding.",
+    "Added Yandex to Russian search sources.",
+    "Added multiple search engine fallback.",
+    "Improved mixed-language query detection.",
+    "Improved search relevance ranking.",
     "Improved duplicate result filtering.",
-    "Improved URL normalization.",
-    "Updated the bot interface to English.",
+    "Improved URL validation and normalization.",
+    "Preserved original search queries.",
+    "Maintained the English-only interface.",
 ]
 
 logging.basicConfig(
@@ -91,6 +90,28 @@ def run_flask():
         port=PORT,
         use_reloader=False,
     )
+
+
+# =========================
+# SEARCH CONFIGURATION
+# =========================
+
+# DDGS supports comma-separated backend names.
+# The automatic backend is used as a fallback.
+
+RUSSIAN_BACKENDS = (
+    "yandex,bing,brave,google,duckduckgo,mojeek,yahoo"
+)
+
+ENGLISH_BACKENDS = (
+    "bing,brave,google,duckduckgo,mojeek,yahoo"
+)
+
+FALLBACK_BACKENDS = "auto"
+
+SEARCH_TIMEOUT = 15
+MAX_QUERY_LENGTH = 400
+MAX_RESULTS = 7
 
 
 # =========================
@@ -195,12 +216,17 @@ STOP_WORDS = {
 
 def normalize_query(query):
     query = str(query or "").strip()
+    query = query.replace("\u00a0", " ")
     query = re.sub(r"\s+", " ", query)
     return query.strip(" ?!.,;:")
 
 
+def normalize_text(text):
+    return str(text or "").lower().replace("ё", "е").strip()
+
+
 def tokenize(text):
-    text = str(text or "").lower().replace("ё", "е")
+    text = normalize_text(text)
 
     words = re.findall(
         r"[a-zа-я0-9]+",
@@ -215,8 +241,8 @@ def tokenize(text):
 
 
 def contains_keyword(text, keyword):
-    text = str(text or "").lower().strip()
-    keyword = keyword.lower().strip()
+    text = normalize_text(text)
+    keyword = normalize_text(keyword)
 
     if " " in keyword:
         return keyword in text
@@ -230,21 +256,21 @@ def contains_keyword(text, keyword):
 # =========================
 
 def detect_language(query):
-    text = str(query or "").lower()
+    text = str(query or "")
 
-    russian = len(re.findall(r"[а-яё]", text))
-    english = len(re.findall(r"[a-z]", text))
+    russian = len(re.findall(r"[а-яё]", text, re.IGNORECASE))
+    english = len(re.findall(r"[a-z]", text, re.IGNORECASE))
 
     if russian == 0 and english == 0:
         return "unknown"
 
-    if russian and not english:
+    if russian > english:
         return "ru"
 
-    if english and not russian:
+    if english > russian:
         return "en"
 
-    if russian >= english:
+    if russian:
         return "ru"
 
     return "en"
@@ -260,12 +286,22 @@ def get_search_regions(language):
     return ["wt-wt", "ru-ru", "us-en"]
 
 
+def get_search_backends(language):
+    if language == "ru":
+        return RUSSIAN_BACKENDS
+
+    if language == "en":
+        return ENGLISH_BACKENDS
+
+    return "yandex,bing,brave,google,duckduckgo"
+
+
 # =========================
 # CATEGORY DETECTION
 # =========================
 
 def smart_detect(query):
-    query = normalize_query(query).lower()
+    query = normalize_text(query)
     scores = {}
 
     for category, keywords in CATEGORIES.items():
@@ -516,7 +552,6 @@ def improve_query(query):
 def build_smart_queries(query, detected=None):
     understood = understand_query(query)
 
-    # Keep the original wording first.
     candidates = [
         understood["original"],
         understood["search"],
@@ -659,14 +694,27 @@ def search_once(
     query,
     region="ru-ru",
     max_results=10,
+    language=None,
 ):
-    # First try DuckDuckGo directly.
-    # If it fails, retry with automatic backend selection.
-    backends = ["duckduckgo", "auto"]
+    language = language or detect_language(query)
 
-    for backend in backends:
+    preferred_backends = get_search_backends(language)
+
+    backend_attempts = [
+        preferred_backends,
+        FALLBACK_BACKENDS,
+    ]
+
+    for backend in backend_attempts:
         try:
-            with DDGS(timeout=15) as search:
+            logger.info(
+                "Search backend | backend=%s | region=%s | query=%s",
+                backend,
+                region,
+                query,
+            )
+
+            with DDGS(timeout=SEARCH_TIMEOUT) as search:
                 results = search.text(
                     query,
                     region=region,
@@ -677,6 +725,11 @@ def search_once(
                 results = list(results or [])
 
                 if results:
+                    logger.info(
+                        "Search successful | backend=%s | results=%s",
+                        backend,
+                        len(results),
+                    )
                     return results
 
         except Exception as error:
@@ -695,8 +748,8 @@ def search_once(
 # =========================
 
 def relevance_score(item, query, topic=""):
-    title = str(item.get("title") or "").lower()
-    body = str(item.get("body") or "").lower()
+    title = normalize_text(item.get("title") or "")
+    body = normalize_text(item.get("body") or "")
 
     full_text = title + " " + body
 
@@ -730,8 +783,8 @@ def relevance_score(item, query, topic=""):
         elif word in body_words:
             score += 1
 
-    normalized_query = normalize_query(query).lower()
-    normalized_title = normalize_query(title).lower()
+    normalized_query = normalize_text(query)
+    normalized_title = normalize_text(title)
 
     if normalized_query in normalized_title:
         score += 10
@@ -743,13 +796,13 @@ def relevance_score(item, query, topic=""):
 
 
 def is_duplicate_title(title, existing_titles):
-    title = normalize_query(title).lower()
+    title = normalize_text(title)
 
     if not title:
         return False
 
     for existing in existing_titles:
-        existing = normalize_query(existing).lower()
+        existing = normalize_text(existing)
 
         if title == existing:
             return True
@@ -770,7 +823,7 @@ def is_duplicate_title(title, existing_titles):
 # MULTILINGUAL SEARCH
 # =========================
 
-def perform_web_search(query, detected=None, max_results=7):
+def perform_web_search(query, detected=None, max_results=MAX_RESULTS):
     query = normalize_query(query)
 
     if not query:
@@ -784,55 +837,53 @@ def perform_web_search(query, detected=None, max_results=7):
     queries = build_smart_queries(query, detected)
     regions = get_search_regions(language)
 
-    attempts = []
-
-    # Search the original query in the relevant regions first.
-    for region in regions:
-        attempts.append((queries[0], region))
-
-    # Then try improved query variations.
-    for extra_query in queries[1:]:
-        attempts.append((extra_query, regions[0]))
-
     collected = []
     seen_urls = set()
 
-    for search_query, region in attempts:
-        logger.info(
-            "Search | language=%s | region=%s | query=%s",
-            language,
-            region,
-            search_query,
-        )
+    # Search every query variant.
+    # Preserve the original wording as the first query.
 
-        results = search_once(
-            search_query,
-            region=region,
-            max_results=10,
-        )
-
-        for item in results:
-            item = dict(item)
-
-            url = normalize_result_url(
-                item.get("href", "")
-            )
-
-            if not url or url in seen_urls:
-                continue
-
-            item["href"] = url
-
-            item["_score"] = relevance_score(
-                item,
+    for search_query in queries:
+        for region in regions:
+            logger.info(
+                "Search | language=%s | region=%s | query=%s",
+                language,
+                region,
                 search_query,
-                topic,
             )
 
-            seen_urls.add(url)
-            collected.append(item)
+            results = search_once(
+                search_query,
+                region=region,
+                max_results=10,
+                language=language,
+            )
 
-        if len(collected) >= max_results * 2:
+            for item in results:
+                item = dict(item)
+
+                url = normalize_result_url(
+                    item.get("href", "")
+                )
+
+                if not url or url in seen_urls:
+                    continue
+
+                item["href"] = url
+
+                item["_score"] = relevance_score(
+                    item,
+                    query,
+                    topic,
+                )
+
+                seen_urls.add(url)
+                collected.append(item)
+
+            if len(collected) >= max_results * 3:
+                break
+
+        if len(collected) >= max_results * 3:
             break
 
     if not collected:
@@ -890,7 +941,7 @@ async def execute_search(update, query):
         )
         return
 
-    if len(query) > 400:
+    if len(query) > MAX_QUERY_LENGTH:
         await update.message.reply_text(
             "Your query is too long. Maximum length: 400 characters."
         )
@@ -908,14 +959,13 @@ async def execute_search(update, query):
             perform_web_search,
             query,
             detected,
-            7,
+            MAX_RESULTS,
         )
 
         if not results:
             await status.edit_text(
                 "No results found.\n\n"
-                "Try changing your search query "
-                "or try again later."
+                "Try another search phrase or try again later."
             )
             return
 
@@ -1049,6 +1099,7 @@ Russian and English are supported.
 
 Automatic language detection.
 Smart query processing.
+Multiple search sources.
 Relevant search results.
 
 Send a message to start searching.
@@ -1093,7 +1144,7 @@ async def search_command(update, context):
         await update.message.reply_text(
             "Usage:\n"
             "/search query\n\n"
-            "Example:\n"
+            "Examples:\n"
             "/search Metallica history\n"
             "/search история Metallica"
         )
@@ -1119,6 +1170,7 @@ Russian and English support.
 Automatic language detection.
 Smart query processing.
 Intent recognition.
+Multiple search sources.
 Search result ranking.
 Duplicate result removal.
 Up to seven search results.
@@ -1203,7 +1255,9 @@ def is_admin(user):
     if not user:
         return False
 
-    username = (user.username or "").strip().lstrip("@").casefold()
+    username = (
+        user.username or ""
+    ).strip().lstrip("@").casefold()
 
     return username == ADMIN_USERNAME
 
@@ -1222,7 +1276,6 @@ async def admin_command(update, context):
         )
         return
 
-    # Make the admin command visible in this private chat.
     await context.bot.set_my_commands(
         [
             BotCommand("start", "Start the bot"),
@@ -1247,6 +1300,7 @@ VERSION: {VERSION}
 STATUS: ONLINE
 SEARCH ENGINE: ACTIVE
 LANGUAGES: RU / EN
+SEARCH SOURCES: MULTIPLE
 CATEGORIES: {len(CATEGORIES)}
 
 ADMINISTRATOR: VERIFIED
@@ -1283,7 +1337,6 @@ async def set_bot_commands(application):
         BotCommand("admin", "Administrator panel"),
     ]
 
-    # Clear previous command lists.
     await application.bot.delete_my_commands(
         scope=BotCommandScopeDefault()
     )
@@ -1296,13 +1349,11 @@ async def set_bot_commands(application):
         scope=BotCommandScopeAllGroupChats()
     )
 
-    # Set commands for the default menu.
     await application.bot.set_my_commands(
         commands,
         scope=BotCommandScopeDefault()
     )
 
-    # Set commands for private chats.
     await application.bot.set_my_commands(
         commands,
         scope=BotCommandScopeAllPrivateChats()
