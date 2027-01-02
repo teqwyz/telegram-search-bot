@@ -1,3 +1,4 @@
+
 import os
 import re
 import html
@@ -5,14 +6,7 @@ import asyncio
 import logging
 import threading
 
-from urllib.parse import (
-    urlsplit,
-    urlunsplit,
-    parse_qs,
-    unquote,
-    quote_plus,
-)
-
+from urllib.parse import urlparse, parse_qs, unquote, urlunparse
 from ddgs import DDGS
 from flask import Flask
 
@@ -22,11 +16,11 @@ from telegram import (
     BotCommandScopeDefault,
     BotCommandScopeAllPrivateChats,
     BotCommandScopeAllGroupChats,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
 )
 
 from telegram.constants import ParseMode
+from telegram.error import TelegramError
+
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -37,38 +31,35 @@ from telegram.ext import (
 
 
 # =========================
-# CONFIG
+# НАСТРОЙКИ
 # =========================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v4.0"
-RELEASE_DATE = "02.01.2027"
+VERSION = "v5"
+RELEASE_DATE = "2 января 2027"
 
-ADMIN_USERNAME = "teqwyz_2027"
+CHANGELOG = [
+    "Полностью удалена система настроек.",
+    "Добавлена команда /search.",
+    "Улучшен интеллектуальный поиск.",
+    "Улучшена обработка ссылок Wikipedia.",
+    "Улучшена стабильность поисковой системы.",
+]
 
-MAX_RESULTS = 7
-
-SEARCH_BACKENDS = (
-    "bing",
-    "brave",
-    "google",
-    "yandex",
-    "mojeek",
-    "yahoo",
-)
 
 logging.basicConfig(
-    format="%(asctime)s | %(levelname)s | %(message)s",
     level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
 logger = logging.getLogger(__name__)
 
 
 # =========================
-# FLASK KEEP ALIVE
+# ВЕБ-СЕРВЕР
 # =========================
 
 app = Flask(__name__)
@@ -76,15 +67,7 @@ app = Flask(__name__)
 
 @app.route("/")
 def home():
-    return "Telegram Search Bot is running!"
-
-
-@app.route("/health")
-def health():
-    return {
-        "status": "ok",
-        "version": VERSION,
-    }
+    return f"Telegram Search Bot {VERSION} работает."
 
 
 def run_flask():
@@ -96,256 +79,277 @@ def run_flask():
 
 
 # =========================
-# CATEGORIES
+# КАТЕГОРИИ ПОИСКА
 # =========================
 
 CATEGORIES = {
-    "🎵 Музыка": [
-        "музыка",
-        "песня",
-        "альбом",
-        "исполнитель",
-        "metallica",
-        "spotify",
-        "яндекс музыка",
+    "Музыка": [
+        "песня", "песни", "трек", "треклист", "музыка",
+        "альбом", "слушать", "исполнитель", "группа",
+        "дискография", "текст песни", "lyrics", "song",
+        "songs", "album", "music", "spotify",
+        "яндекс музыка", "apple music", "soundcloud", "mp3",
     ],
 
-    "🎬 Видео": [
-        "видео",
-        "фильм",
-        "сериал",
-        "youtube",
-        "rutube",
-        "трейлер",
+    "Видео": [
+        "видео", "ютуб", "youtube", "фильм", "фильмы",
+        "кино", "сериал", "серия", "трейлер", "смотреть",
+        "видеоклип", "video", "movie", "movies", "series",
+        "trailer", "vk видео", "rutube",
     ],
 
-    "🛍 Товары": [
-        "купить",
-        "цена",
-        "стоимость",
-        "магазин",
-        "товар",
-        "ozon",
-        "wildberries",
+    "Товары": [
+        "купить", "цена", "стоимость", "заказать",
+        "товар", "магазин", "сколько стоит", "где купить",
+        "сравнить цены", "отзывы", "ozon",
+        "wildberries", "wb", "marketplace", "куплю",
     ],
 
-    "📚 Знания": [
-        "кто такой",
-        "что такое",
-        "почему",
-        "как работает",
-        "история",
-        "биография",
+    "Знания": [
+        "кто такой", "кто такая", "кто такие",
+        "что такое", "биография", "определение",
+        "значение слова", "энциклопедия", "почему",
+        "как работает", "как устроен", "объясни",
+        "история", "факты о", "when", "why",
+        "what is", "who is",
     ],
 
-    "🗺 Карты": [
-        "карта",
-        "адрес",
-        "маршрут",
-        "где находится",
-        "улица",
+    "Карты": [
+        "где находится", "адрес", "рядом",
+        "как добраться", "карта", "маршрут",
+        "местоположение", "построить маршрут",
+        "на карте", "расстояние до", "coordinates",
+        "google maps", "яндекс карты",
     ],
 
-    "📰 Новости": [
-        "новости",
-        "сегодня",
-        "последние события",
-        "новость",
+    "Новости": [
+        "новости", "события", "сейчас", "сегодня",
+        "последние события", "что произошло",
+        "последние новости", "свежие новости",
+        "новости сегодня", "обновления",
+        "latest news", "breaking news",
     ],
 }
 
 
+CATEGORY_HINTS = {
+    "Музыка": "музыка альбомы исполнители",
+    "Видео": "видео фильмы трейлеры",
+    "Товары": "цены характеристики отзывы",
+    "Знания": "подробная информация объяснение",
+    "Карты": "адрес расположение карта",
+    "Новости": "последние актуальные новости",
+}
+
+
 # =========================
-# SMART DETECTION
+# ОБРАБОТКА ЗАПРОСОВ
 # =========================
-
-def smart_detect(query):
-    lowered = query.lower()
-
-    for category, keywords in CATEGORIES.items():
-        for keyword in keywords:
-            if keyword in lowered:
-                return category
-
-    return "🌐 Общий поиск"
-
 
 def normalize_query(query):
-    return re.sub(r"\s+", " ", query).strip()
+    query = query.strip()
+    query = re.sub(r"\s+", " ", query)
+    return query
+
+
+def contains_keyword(text, keyword):
+    text = text.lower().strip()
+    keyword = keyword.lower().strip()
+
+    if " " in keyword:
+        return keyword in text
+
+    pattern = rf"(?<!\w){re.escape(keyword)}(?!\w)"
+    return bool(re.search(pattern, text))
+
+
+def smart_detect(query):
+    query = normalize_query(query).lower()
+    scores = {}
+
+    for category, keywords in CATEGORIES.items():
+        score = 0
+
+        for keyword in keywords:
+            if contains_keyword(query, keyword):
+                score += 2 if " " in keyword else 1
+
+        if score:
+            scores[category] = score
+
+    return sorted(
+        scores,
+        key=lambda category: scores[category],
+        reverse=True,
+    )
+
+
+def build_smart_queries(query, detected):
+    queries = [normalize_query(query)]
+
+    if detected:
+        hint = CATEGORY_HINTS.get(detected[0])
+
+        if hint:
+            enhanced = f"{query} {hint}"
+
+            if enhanced.lower() != query.lower():
+                queries.append(enhanced)
+
+    return queries
 
 
 # =========================
-# SEARCH URL NORMALIZATION
+# ОБРАБОТКА ССЫЛОК
 # =========================
 
 def normalize_result_url(url):
     if not url:
-        return None
+        return ""
+
+    url = str(url).strip()
 
     try:
-        parts = urlsplit(url)
+        parsed = urlparse(url)
 
-        if "duckduckgo.com" in parts.netloc:
-            params = parse_qs(parts.query)
+        if parsed.scheme not in ("http", "https"):
+            return ""
 
-            if "uddg" in params:
-                url = unquote(params["uddg"][0])
+        if parsed.hostname and parsed.hostname.endswith("duckduckgo.com"):
+            params = parse_qs(parsed.query)
 
-            elif "rut" in params:
-                url = unquote(params["rut"][0])
+            redirected = (
+                params.get("uddg", [None])[0]
+                or params.get("rut", [None])[0]
+            )
 
-        parts = urlsplit(url)
+            if redirected:
+                url = unquote(redirected)
+                parsed = urlparse(url)
 
-        if parts.scheme not in ("http", "https"):
-            return None
+        if parsed.scheme not in ("http", "https"):
+            return ""
 
-        if not parts.netloc:
-            return None
+        if not parsed.hostname:
+            return ""
 
-        return urlunsplit((
-            parts.scheme,
-            parts.netloc,
-            parts.path,
-            parts.query,
-            "",
-        ))
+        if parsed.hostname.endswith("wikipedia.org"):
+            path = unquote(parsed.path)
+
+            if path.startswith("/wiki/"):
+                url = urlunparse((
+                    parsed.scheme,
+                    parsed.netloc,
+                    parsed.path,
+                    "",
+                    parsed.query,
+                    "",
+                ))
+
+        return url
 
     except Exception:
-        return None
+        logger.warning("Ошибка обработки ссылки: %s", url)
+        return ""
 
 
 # =========================
-# SEARCH ENGINE
+# ПОИСК В ИНТЕРНЕТЕ
 # =========================
 
-def search_once(query, backend, max_results=7):
-    with DDGS(timeout=12) as search:
+def search_once(query, region="wt-wt", max_results=7):
+    with DDGS(timeout=20) as search:
         results = search.text(
             query,
-            region="ru-ru",
+            region=region,
             safesearch="moderate",
             max_results=max_results,
-            backend=backend,
         )
 
         return list(results or [])
 
 
-def clean_search_results(results, max_results=7):
-    cleaned = []
-    seen = set()
-
-    for result in results:
-        title = result.get("title", "Без названия")
-        body = result.get("body", "")
-        raw_url = result.get("href") or result.get("url")
-
-        url = normalize_result_url(raw_url)
-
-        if not url or url in seen:
-            continue
-
-        seen.add(url)
-
-        cleaned.append({
-            "title": title,
-            "body": body,
-            "url": url,
-        })
-
-        if len(cleaned) >= max_results:
-            break
-
-    return cleaned
-
-
 def perform_web_search(query, detected, max_results=7):
-    query = normalize_query(query)
+    queries = build_smart_queries(
+        query,
+        detected,
+    )
 
-    if not query:
-        return []
+    collected = []
+    seen_urls = set()
+    errors = []
 
-    for backend in SEARCH_BACKENDS:
+    for search_query in queries:
         try:
-            logger.info("Поиск через источник: %s", backend)
-
             results = search_once(
-                query,
-                backend,
-                max_results,
+                search_query,
+                max_results=max_results,
             )
 
-            cleaned = clean_search_results(
-                results,
-                max_results,
-            )
+            for item in results:
+                item = dict(item)
 
-            if cleaned:
-                logger.info(
-                    "Источник %s вернул %s результатов",
-                    backend,
-                    len(cleaned),
+                url = normalize_result_url(
+                    item.get("href", "")
                 )
 
-                return cleaned
+                if not url or url in seen_urls:
+                    continue
 
-        except Exception:
-            logger.exception(
-                "Ошибка поискового источника: %s",
-                backend,
+                item["href"] = url
+                seen_urls.add(url)
+                collected.append(item)
+
+            if len(collected) >= max_results:
+                break
+
+        except Exception as error:
+            logger.warning(
+                "Ошибка поиска '%s': %s",
+                search_query,
+                error,
+            )
+            errors.append(error)
+
+    if not collected:
+        try:
+            results = search_once(
+                query,
+                region="us-en",
+                max_results=max_results,
             )
 
-    logger.error("Все поисковые источники недоступны.")
-    return []
+            for item in results:
+                item = dict(item)
+
+                url = normalize_result_url(
+                    item.get("href", "")
+                )
+
+                if not url or url in seen_urls:
+                    continue
+
+                item["href"] = url
+                seen_urls.add(url)
+                collected.append(item)
+
+        except Exception as error:
+            logger.exception("Повторный поиск не удался")
+            errors.append(error)
+
+    if not collected and errors:
+        raise RuntimeError(
+            "Все попытки поиска завершились ошибкой."
+        ) from errors[-1]
+
+    return collected[:max_results]
 
 
 # =========================
-# SEARCH RESULT MESSAGE
+# ФОРМИРОВАНИЕ РЕЗУЛЬТАТОВ
 # =========================
 
-def format_results(query, results, detected):
-    if not results:
-        return (
-            "⚠️ <b>Поиск временно недоступен.</b>\n\n"
-            "Поисковые источники не ответили. "
-            "Попробуйте повторить запрос позже."
-        )
-
-    lines = [
-        "🔎 <b>Результаты поиска</b>",
-        "",
-        f"Запрос: <code>{html.escape(query)}</code>",
-        f"Категория: {html.escape(detected)}",
-        "",
-    ]
-
-    for index, result in enumerate(results, start=1):
-        title = html.escape(str(result["title"]))
-        body = html.escape(str(result["body"])[:350])
-        url = html.escape(result["url"], quote=True)
-
-        lines.append(
-            f"<b>{index}. "
-            f'<a href="{url}">{title}</a></b>'
-        )
-
-        if body:
-            lines.append(body)
-
-        lines.append("")
-
-    return "\n".join(lines)
-
-
-# =========================
-# SEARCH
-# =========================
-
-async def execute_search(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-    query: str,
-):
+async def execute_search(update, query):
     query = normalize_query(query)
 
     if not query:
@@ -354,240 +358,361 @@ async def execute_search(
         )
         return
 
-    detected = smart_detect(query)
+    if len(query) > 400:
+        await update.message.reply_text(
+            "Запрос слишком длинный. Максимум — 400 символов."
+        )
+        return
 
-    message = await update.message.reply_text(
-        "🔎 Выполняю поиск..."
+    status = await update.message.reply_text(
+        "Анализирую запрос и выполняю поиск..."
     )
 
     try:
+        detected = smart_detect(query)
+
         results = await asyncio.to_thread(
             perform_web_search,
             query,
             detected,
-            MAX_RESULTS,
+            7,
         )
 
-        response = format_results(
-            query,
-            results,
-            detected,
+        if not results:
+            await status.edit_text(
+                "По запросу ничего не найдено.\n\n"
+                "Попробуйте изменить формулировку."
+            )
+            return
+
+        category = (
+            " · ".join(detected)
+            if detected
+            else "Общий поиск"
         )
 
-        await message.edit_text(
+        response = (
+            "TELEGRAM SEARCH\n"
+            "━━━━━━━━━━━━━━━━━━\n\n"
+            f"<b>ЗАПРОС</b>\n"
+            f"{html.escape(query)}\n\n"
+            f"<b>КАТЕГОРИЯ</b>\n"
+            f"{html.escape(category)}\n\n"
+            f"<b>РЕЗУЛЬТАТОВ: {len(results)}</b>\n\n"
+            "━━━━━━━━━━━━━━━━━━\n"
+            "<b>РЕЗУЛЬТАТЫ ПОИСКА</b>\n\n"
+        )
+
+        count = 0
+
+        for item in results:
+            raw_title = str(
+                item.get("title") or "Без названия"
+            )
+
+            raw_description = str(
+                item.get("body") or "Описание отсутствует."
+            )
+
+            url = normalize_result_url(
+                item.get("href", "")
+            )
+
+            if not url:
+                continue
+
+            parsed_url = urlparse(url)
+
+            title = html.escape(raw_title[:150])
+            description = html.escape(raw_description[:220])
+            safe_url = html.escape(url, quote=True)
+            domain = html.escape(parsed_url.netloc)
+
+            count += 1
+
+            response += (
+                f"<b>{count:02d} / "
+                f"<a href='{safe_url}'>{title}</a></b>\n"
+                f"<code>{domain}</code>\n"
+                f"{description}\n\n"
+            )
+
+        if count == 0:
+            await status.edit_text(
+                "Не удалось получить корректные ссылки."
+            )
+            return
+
+        response += (
+            "━━━━━━━━━━━━━━━━━━\n"
+            f"<i>DuckDuckGo · Telegram Search {VERSION}</i>"
+        )
+
+        await status.edit_text(
             response,
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
 
     except Exception:
-        logger.exception("Ошибка выполнения поиска")
+        logger.exception("Ошибка поискового запроса")
 
-        await message.edit_text(
-            "⚠️ Произошла ошибка при поиске."
+        await status.edit_text(
+            "Поиск временно недоступен.\n\n"
+            "Попробуйте повторить запрос позже."
         )
 
 
 # =========================
-# COMMANDS
+# КОМАНДА /START
 # =========================
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
-
-    text = (
-        "👋 <b>Telegram Search Bot</b>\n\n"
-        "Умный поиск прямо в Telegram.\n\n"
-        "Отправьте любой запрос, и бот найдёт "
-        "подходящие результаты.\n\n"
-        "Команды: /help"
-    )
-
-    await update.message.reply_text(
-        text,
-        parse_mode=ParseMode.HTML,
-    )
-
-    for filename in (
-        "wallpaper_durov.JPG",
-        "wallpaper_search.JPG",
-    ):
-        if os.path.exists(filename):
-            try:
-                with open(filename, "rb") as photo:
-                    await update.message.reply_photo(photo=photo)
-            except Exception:
-                logger.exception("Не удалось отправить %s", filename)
-
-
-async def help_command(
+async def start_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    text = (
-        "📖 <b>Помощь</b>\n\n"
-        "/start — запуск бота\n"
-        "/search — поиск\n"
-        "/about — информация о боте\n"
-        "/updates — история обновлений\n"
-        "/admin — панель администратора\n\n"
-        "Просто отправьте сообщение, чтобы начать поиск."
-    )
+    if not update.message:
+        return
 
     await update.message.reply_text(
-        text,
-        parse_mode=ParseMode.HTML,
+        f"""TELEGRAM SEARCH {VERSION}
+
+Информация без границ.
+
+Интеллектуальный поиск в интернете.
+Автоматическое определение категорий.
+Прямые ссылки и краткие описания.
+
+Отправьте поисковый запрос.
+
+Используйте /search для расширенного поиска.
+
+Просто. Быстро. Свободно."""
     )
 
+    for filename, caption in [
+        (
+            "wallpaper_durov.JPG",
+            "Простота — высшая форма совершенства.",
+        ),
+        (
+            "wallpaper_search.JPG",
+            "Информация должна быть доступна каждому.",
+        ),
+    ]:
+        try:
+            with open(filename, "rb") as photo:
+                await update.message.reply_photo(
+                    photo=photo,
+                    caption=caption,
+                )
+
+        except FileNotFoundError:
+            logger.warning("Файл не найден: %s", filename)
+
+
+# =========================
+# КОМАНДА /SEARCH
+# =========================
 
 async def search_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
+    if not update.message:
+        return
+
     query = " ".join(context.args)
 
     if not query:
         await update.message.reply_text(
-            "Использование: /search ваш запрос"
+            "Использование:\n/search запрос\n\n"
+            "Например:\n/search история Metallica"
         )
         return
 
-    await execute_search(update, context, query)
+    await execute_search(update, query)
 
+
+# =========================
+# КОМАНДА /HELP
+# =========================
+
+async def help_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not update.message:
+        return
+
+    await update.message.reply_text(
+        f"""TELEGRAM SEARCH {VERSION}
+
+ВОЗМОЖНОСТИ
+
+Интеллектуальный поиск.
+Автоматическое определение категории.
+Уточнение поискового запроса.
+До семи результатов.
+Обработка ссылок Wikipedia.
+
+КОМАНДЫ
+
+/start — Запуск
+/search — Расширенный поиск
+/help — Помощь
+/about — О проекте
+/updates — История обновлений
+/admin — Панель администратора
+
+Отправьте обычное сообщение, чтобы начать поиск."""
+    )
+
+
+# =========================
+# КОМАНДА /ABOUT
+# =========================
 
 async def about_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    text = (
-        "🤖 <b>Telegram Search Bot</b>\n\n"
-        f"Версия: {VERSION}\n"
-        f"Дата выпуска: {RELEASE_DATE}\n\n"
-        "Умный поиск по нескольким источникам."
-    )
+    if not update.message:
+        return
 
     await update.message.reply_text(
-        text,
-        parse_mode=ParseMode.HTML,
+        f"""TELEGRAM SEARCH {VERSION}
+
+О ПРОЕКТЕ
+
+Независимый поисковый инструмент
+с интерфейсом Telegram.
+
+НАШИ ПРИНЦИПЫ
+
+Свободный доступ к информации.
+Минимализм.
+Скорость.
+Удобство.
+
+Технологии должны служить людям.
+
+Ничего лишнего.
+Только необходимое."""
     )
 
+
+# =========================
+# КОМАНДА /UPDATES
+# =========================
 
 async def updates_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    text = (
-        "📋 <b>История обновлений</b>\n\n"
-        f"<b>{VERSION}</b>\n"
-        "• Улучшена обработка поисковых запросов.\n"
-        "• Добавлена последовательная проверка источников.\n"
-        "• Улучшена обработка ссылок.\n"
-        "• Добавлено логирование ошибок поиска."
+    if not update.message:
+        return
+
+    changes = "\n".join(
+        f"— {item}" for item in CHANGELOG
     )
 
     await update.message.reply_text(
-        text,
-        parse_mode=ParseMode.HTML,
+        f"""TELEGRAM SEARCH
+
+ИНФОРМАЦИЯ ОБ ОБНОВЛЕНИИ
+
+ВЕРСИЯ: {VERSION}
+ДАТА: {RELEASE_DATE}
+
+ЧТО НОВОГО
+
+{changes}
+
+━━━━━━━━━━━━━━━━━━
+
+Простота. Скорость. Свобода."""
     )
 
+
+# =========================
+# ПАНЕЛЬ АДМИНИСТРАТОРА
+# =========================
 
 async def admin_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    user = update.effective_user
+    if not update.message or not update.effective_user:
+        return
 
-    if not user or (user.username or "").lower() != ADMIN_USERNAME.lower():
+    username = update.effective_user.username or ""
+
+    if username.lower() != ADMIN_USERNAME.lower():
         await update.message.reply_text(
-            "⛔ Доступ запрещён."
+            "Доступ запрещён."
         )
         return
 
-    keyboard = [
+    await context.bot.set_my_commands(
         [
-            InlineKeyboardButton(
-                "🔄 Проверить версию",
-                callback_data="admin_version",
-            )
+            BotCommand("start", "Запуск"),
+            BotCommand("search", "Расширенный поиск"),
+            BotCommand("help", "Помощь"),
+            BotCommand("about", "О проекте"),
+            BotCommand("updates", "История обновлений"),
+            BotCommand("admin", "Панель администратора"),
         ],
-        [
-            InlineKeyboardButton(
-                "📊 Статус",
-                callback_data="admin_status",
-            )
-        ],
-    ]
+        scope=BotCommandScopeChat(
+            chat_id=update.effective_chat.id
+        ),
+    )
 
     await update.message.reply_text(
-        "⚙️ <b>Панель администратора</b>",
-        parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(keyboard),
+        f"""TELEGRAM SEARCH
+
+ПАНЕЛЬ УПРАВЛЕНИЯ
+
+ВЕРСИЯ: {VERSION}
+
+СОСТОЯНИЕ: РАБОТАЕТ
+ПОИСКОВАЯ СИСТЕМА: АКТИВНА
+КАТЕГОРИЙ: {len(CATEGORIES)}
+
+АДМИНИСТРАТОР: ПОДТВЕРЖДЁН
+
+Все системы работают штатно."""
     )
 
 
 # =========================
-# CALLBACKS
+# ОБЫЧНЫЙ ПОИСК
 # =========================
 
-async def admin_callback(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
-    query = update.callback_query
-    user = update.effective_user
-
-    if not user or (user.username or "").lower() != ADMIN_USERNAME.lower():
-        await query.answer("Доступ запрещён", show_alert=True)
-        return
-
-    await query.answer()
-
-    if query.data == "admin_version":
-        await query.edit_message_text(
-            f"Версия бота: {VERSION}"
-        )
-
-    elif query.data == "admin_status":
-        await query.edit_message_text(
-            "🟢 Бот работает."
-        )
-
-
-# =========================
-# TEXT HANDLER
-# =========================
-
-async def text_handler(
+async def handle_message(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
     if not update.message or not update.message.text:
         return
 
-    query = update.message.text.strip()
-
-    if query.startswith("/"):
-        return
-
     await execute_search(
         update,
-        context,
-        query,
+        update.message.text,
     )
 
 
 # =========================
-# BOT COMMAND MENU
+# МЕНЮ КОМАНД
 # =========================
 
-async def set_bot_commands(application):
+async def set_bot_commands(application: Application):
     commands = [
-        BotCommand("start", "Запустить бота"),
-        BotCommand("search", "Поиск"),
+        BotCommand("start", "Запуск"),
+        BotCommand("search", "Расширенный поиск"),
         BotCommand("help", "Помощь"),
-        BotCommand("about", "О боте"),
-        BotCommand("updates", "Обновления"),
-        BotCommand("admin", "Панель администратора"),
+        BotCommand("about", "О проекте"),
+        BotCommand("updates", "История обновлений"),
     ]
 
     await application.bot.set_my_commands(
@@ -600,25 +725,34 @@ async def set_bot_commands(application):
         scope=BotCommandScopeAllPrivateChats(),
     )
 
-    await application.bot.set_my_commands(
-        commands,
+    await application.bot.delete_my_commands(
         scope=BotCommandScopeAllGroupChats(),
     )
 
 
 # =========================
-# MAIN
+# ОБРАБОТКА ОШИБОК
 # =========================
 
-async def post_init(application):
-    await set_bot_commands(application)
-    logger.info("Команды бота установлены.")
+async def error_handler(
+    update: object,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    logger.error(
+        "Необработанная ошибка",
+        exc_info=context.error,
+    )
 
+
+# =========================
+# ЗАПУСК
+# =========================
 
 def main():
     if not BOT_TOKEN:
         raise RuntimeError(
-            "Не задана переменная окружения BOT_TOKEN"
+            "Токен бота не найден. "
+            "Добавьте BOT_TOKEN в переменные окружения."
         )
 
     threading.Thread(
@@ -629,20 +763,20 @@ def main():
     application = (
         Application.builder()
         .token(BOT_TOKEN)
-        .post_init(post_init)
+        .post_init(set_bot_commands)
         .build()
     )
 
     application.add_handler(
-        CommandHandler("start", start)
-    )
-
-    application.add_handler(
-        CommandHandler("help", help_command)
+        CommandHandler("start", start_command)
     )
 
     application.add_handler(
         CommandHandler("search", search_command)
+    )
+
+    application.add_handler(
+        CommandHandler("help", help_command)
     )
 
     application.add_handler(
@@ -660,19 +794,14 @@ def main():
     application.add_handler(
         MessageHandler(
             filters.TEXT & ~filters.COMMAND,
-            text_handler,
+            handle_message,
         )
     )
 
-    application.add_handler(
-        __import__(
-            "telegram.ext",
-            fromlist=["CallbackQueryHandler"],
-        ).CallbackQueryHandler(admin_callback)
-    )
+    application.add_error_handler(error_handler)
 
     logger.info(
-        "Telegram Search Bot %s запускается...",
+        "Telegram Search Bot %s запущен.",
         VERSION,
     )
 
