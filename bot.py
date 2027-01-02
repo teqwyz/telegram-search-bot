@@ -1,7 +1,11 @@
 import os
 import re
+import html
+import asyncio
+import logging
 import threading
-from urllib.parse import quote_plus
+from urllib.parse import urlparse
+from ddgs import DDGS
 
 from flask import Flask
 from telegram import (
@@ -31,7 +35,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = os.getenv("ADMIN_ID", "").strip()
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v2.1"
+VERSION = "v2.2"
 
 
 # =========================
@@ -147,65 +151,20 @@ def smart_detect(query):
 # SEARCH LINKS
 # =========================
 
-def build_search_results(query, detected):
-    encoded = quote_plus(query)
+# =========================
+# REAL WEB SEARCH
+# =========================
 
-    search_engines = {
-        "🎵 Музыка": [
-            ("Яндекс Музыка", f"https://music.yandex.ru/search?text={encoded}"),
-            ("Spotify", f"https://open.spotify.com/search/{encoded}"),
-            ("YouTube", f"https://www.youtube.com/results?search_query={encoded}"),
-        ],
+def perform_web_search(query):
+    with DDGS(timeout=18) as search:
+        results = search.text(
+            query,
+            region="wt-wt",
+            safesearch="moderate",
+            max_results=5,
+        )
 
-        "🎬 Видео": [
-            ("YouTube", f"https://www.youtube.com/results?search_query={encoded}"),
-            ("VK Видео", f"https://vk.com/video?q={encoded}"),
-            ("Rutube", f"https://rutube.ru/search/?query={encoded}"),
-        ],
-
-        "🛒 Товары": [
-            ("Ozon", f"https://www.ozon.ru/search/?text={encoded}"),
-            ("Wildberries", f"https://www.wildberries.ru/catalog/0/search.aspx?search={encoded}"),
-            ("Яндекс Маркет", f"https://market.yandex.ru/search?text={encoded}"),
-        ],
-
-        "📚 Знания": [
-            ("Wikipedia", f"https://ru.wikipedia.org/w/index.php?search={encoded}"),
-            ("Google", f"https://www.google.com/search?q={encoded}"),
-        ],
-
-        "🗺 Карты": [
-            ("Яндекс Карты", f"https://yandex.ru/maps/?text={encoded}"),
-            ("Google Maps", f"https://www.google.com/maps/search/?api=1&query={encoded}"),
-        ],
-
-        "📰 Новости": [
-            ("Google Новости", f"https://news.google.com/search?q={encoded}"),
-            ("Яндекс Новости", f"https://yandex.ru/news/search?text={encoded}"),
-        ],
-    }
-
-    results = []
-    used_urls = set()
-
-    for category in detected:
-        for name, url in search_engines.get(category, []):
-            if url not in used_urls:
-                results.append((name, url))
-                used_urls.add(url)
-
-    general_search = [
-        ("Google", f"https://www.google.com/search?q={encoded}"),
-        ("Яндекс", f"https://yandex.ru/search/?text={encoded}"),
-        ("Bing", f"https://www.bing.com/search?q={encoded}"),
-    ]
-
-    for name, url in general_search:
-        if url not in used_urls:
-            results.append((name, url))
-            used_urls.add(url)
-
-    return results
+        return list(results)
 
 
 # =========================
@@ -316,30 +275,62 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not query:
         return
 
-    detected = smart_detect(query)
-    results = build_search_results(query, detected)
+    if len(query) > 400:
+        await update.message.reply_text("Слишком длинный запрос.")
+        return
 
-    if detected:
-        categories_text = " · ".join(detected)
-    else:
-        categories_text = "🔎 Общий поиск"
+    status = await update.message.reply_text("🔎 Ищу информацию...")
 
-    response = (
-        f"🔎 <b>Результаты поиска</b>\n\n"
-        f"<b>Запрос:</b> {query}\n"
-        f"<b>Категория:</b> {categories_text}\n\n"
-    )
+    try:
+        results = await asyncio.to_thread(
+            perform_web_search,
+            query
+        )
 
-    for name, url in results:
-        response += f'• <a href="{url}">{name}</a>\n'
+        if not results:
+            await status.edit_text("Ничего не найдено. Попробуй изменить запрос.")
+            return
 
-    response += "\n<i>Telegram Search Bot</i>"
+        detected = smart_detect(query)
 
-    await update.message.reply_text(
-        response,
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
-    )
+        category = " · ".join(detected) if detected else "🔎 Общий поиск"
+
+        response = (
+            f"🔎 <b>Результаты поиска</b>\n\n"
+            f"<b>Запрос:</b> {html.escape(query)}\n"
+            f"<b>Категория:</b> {html.escape(category)}\n\n"
+        )
+
+        for index, item in enumerate(results[:5], start=1):
+            title = html.escape(item.get("title", "Без названия"))
+            description = html.escape(item.get("body", "Описание отсутствует"))
+            url = item.get("href", "")
+
+            if not url.startswith(("https://", "http://")):
+                continue
+
+            safe_url = html.escape(url, quote=True)
+
+            response += (
+                f"<b>{index}. "
+                f"<a href='{safe_url}'>{title}</a></b>\n"
+                f"{description}\n\n"
+            )
+
+        response += f"<i>Telegram Search Bot {VERSION}</i>"
+
+        await status.edit_text(
+            response,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+
+    except Exception as error:
+        logging.exception("Search error: %s", error)
+
+        await status.edit_text(
+            "Не удалось выполнить поиск. Попробуй позже."
+        )
 
 
 # =========================
