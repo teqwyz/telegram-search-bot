@@ -276,10 +276,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if len(query) > 400:
-        await update.message.reply_text("Слишком длинный запрос.")
+        await update.message.reply_text("Запрос слишком длинный.")
         return
 
-    status = await update.message.reply_text("🔎 Ищу информацию...")
+    status = await update.message.reply_text(
+        "Выполняется поиск..."
+    )
 
     try:
         results = await asyncio.to_thread(
@@ -288,36 +290,63 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         if not results:
-            await status.edit_text("Ничего не найдено. Попробуй изменить запрос.")
+            await status.edit_text(
+                "Ничего не найдено.\n\nПопробуйте изменить запрос."
+            )
             return
 
         detected = smart_detect(query)
-
-        category = " · ".join(detected) if detected else "🔎 Общий поиск"
+        category = " · ".join(detected) if detected else "Общий поиск"
 
         response = (
-            f"🔎 <b>Результаты поиска</b>\n\n"
-            f"<b>Запрос:</b> {html.escape(query)}\n"
-            f"<b>Категория:</b> {html.escape(category)}\n\n"
+            "𝗧𝗘𝗟𝗘𝗚𝗥𝗔𝗠 𝗦𝗘𝗔𝗥𝗖𝗛\n"
+            "━━━━━━━━━━━━━━━━━━\n\n"
+            f"<b>Запрос</b>\n{html.escape(query)}\n\n"
+            f"<b>Категория</b>\n{html.escape(category)}\n\n"
+            "━━━━━━━━━━━━━━━━━━\n"
+            "<b>РЕЗУЛЬТАТЫ ПОИСКА</b>\n\n"
         )
 
-        for index, item in enumerate(results[:5], start=1):
-            title = html.escape(item.get("title", "Без названия"))
-            description = html.escape(item.get("body", "Описание отсутствует"))
+        count = 0
+
+        for item in results[:5]:
+            title = html.escape(item.get("title") or "Без названия")
+            description = html.escape(
+                item.get("body") or "Описание отсутствует."
+            )
             url = item.get("href", "")
 
             if not url.startswith(("https://", "http://")):
                 continue
 
+            count += 1
+
             safe_url = html.escape(url, quote=True)
+            domain = html.escape(urlparse(url).netloc)
+
+            if len(description) > 300:
+                description = description[:297] + "..."
 
             response += (
-                f"<b>{index}. "
+                f"<b>{count:02d} / "
                 f"<a href='{safe_url}'>{title}</a></b>\n"
+                f"<code>{domain}</code>\n"
                 f"{description}\n\n"
             )
 
-        response += f"<i>Telegram Search Bot {VERSION}</i>"
+        if count == 0:
+            await status.edit_text(
+                "Не удалось получить ссылки на результаты."
+            )
+            return
+
+        response += (
+            "━━━━━━━━━━━━━━━━━━\n"
+            f"<i>Поиск: DuckDuckGo · {VERSION}</i>"
+        )
+
+        if len(response) > 4000:
+            response = response[:3900] + "\n\n<i>Результаты сокращены.</i>"
 
         await status.edit_text(
             response,
@@ -325,12 +354,14 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             disable_web_page_preview=True,
         )
 
-    except Exception as error:
-        logging.exception("Search error: %s", error)
+    except Exception:
+        logging.exception("Search error")
 
         await status.edit_text(
-            "Не удалось выполнить поиск. Попробуй позже."
+            "Поиск временно недоступен.\nПопробуйте позже."
         )
+
+
 
 
 # =========================
