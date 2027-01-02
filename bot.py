@@ -199,14 +199,20 @@ async def start_command(
     with open("wallpaper_durov.JPG", "rb") as photo:
         await update.message.reply_photo(
             photo=photo,
-            caption="Durov Minimalism"
-        )
+            caption=(
+    "Простота — высшая форма совершенства.\n\n"
+    "Ничего лишнего. Только свобода, ясность "
+    "и пространство для собственных мыслей."
+)
 
     with open("wallpaper_search.JPG", "rb") as photo:
         await update.message.reply_photo(
             photo=photo,
-            caption="Telegram Search"
-        )
+            caption=(
+    "Информация должна быть свободной.\n\n"
+    "Ищите без границ. Думайте самостоятельно. "
+    "Выбирайте сами."
+)
 
 
 
