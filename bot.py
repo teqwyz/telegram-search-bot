@@ -6,7 +6,14 @@ import asyncio
 import logging
 import threading
 
-from urllib.parse import urlparse, parse_qs, unquote, urlunparse
+from urllib.parse import (
+    urlsplit,
+    urlunsplit,
+    parse_qs,
+    unquote,
+    quote,
+)
+
 from ddgs import DDGS
 from flask import Flask
 
@@ -16,10 +23,10 @@ from telegram import (
     BotCommandScopeDefault,
     BotCommandScopeAllPrivateChats,
     BotCommandScopeAllGroupChats,
+    BotCommandScopeChat,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
 )
-
-from telegram.constants import ParseMode
-from telegram.error import TelegramError
 
 from telegram.ext import (
     Application,
@@ -38,15 +45,17 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v5"
+VERSION = "v6"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
-    "Полностью удалена система настроек.",
+    "Удалена система настроек.",
     "Добавлена команда /search.",
     "Улучшен интеллектуальный поиск.",
+    "Добавлена расширенная обработка URL.",
+    "Исправлена обработка перенаправлений DuckDuckGo.",
+    "Результаты открываются через отдельные кнопки.",
     "Улучшена обработка ссылок Wikipedia.",
-    "Улучшена стабильность поисковой системы.",
 ]
 
 
@@ -200,56 +209,136 @@ def build_smart_queries(query, detected):
 
 
 # =========================
-# ОБРАБОТКА ССЫЛОК
+# РАСШИРЕННАЯ ОБРАБОТКА URL
 # =========================
 
 def normalize_result_url(url):
     if not url:
         return ""
 
-    url = str(url).strip()
-
     try:
-        parsed = urlparse(url)
+        url = html.unescape(str(url)).strip()
 
-        if parsed.scheme not in ("http", "https"):
-            return ""
+        # Удаляем случайные кавычки и пробелы.
+        url = url.strip("\"'<> ")
 
-        if parsed.hostname and parsed.hostname.endswith("duckduckgo.com"):
-            params = parse_qs(parsed.query)
+        if url.startswith("//"):
+            url = "https:" + url
 
-            redirected = (
-                params.get("uddg", [None])[0]
-                or params.get("rut", [None])[0]
+        # Несколько раз раскрываем перенаправления.
+        for _ in range(5):
+
+            parsed = urlsplit(url)
+
+            if parsed.scheme.lower() not in ("http", "https"):
+                return ""
+
+            hostname = (parsed.hostname or "").lower().rstrip(".")
+
+            if not hostname:
+                return ""
+
+            # Обработка DuckDuckGo redirect.
+            is_duckduckgo = (
+                hostname == "duckduckgo.com"
+                or hostname.endswith(".duckduckgo.com")
             )
 
-            if redirected:
-                url = unquote(redirected)
-                parsed = urlparse(url)
-
-        if parsed.scheme not in ("http", "https"):
-            return ""
-
-        if not parsed.hostname:
-            return ""
-
-        if parsed.hostname.endswith("wikipedia.org"):
-            path = unquote(parsed.path)
-
-            if path.startswith("/wiki/"):
-                url = urlunparse((
-                    parsed.scheme,
-                    parsed.netloc,
-                    parsed.path,
-                    "",
+            if is_duckduckgo:
+                params = parse_qs(
                     parsed.query,
-                    "",
-                ))
+                    keep_blank_values=True,
+                )
 
-        return url
+                redirected = (
+                    params.get("uddg", [None])[0]
+                    or params.get("rut", [None])[0]
+                )
+
+                if not redirected:
+                    return ""
+
+                redirected = html.unescape(redirected).strip()
+
+                # Иногда URL закодирован несколько раз.
+                for _ in range(3):
+                    if redirected.lower().startswith(
+                        ("http%3a", "https%3a", "%2f%2f")
+                    ):
+                        redirected = unquote(redirected)
+                    else:
+                        break
+
+                if redirected.startswith("//"):
+                    redirected = "https:" + redirected
+
+                url = redirected
+                continue
+
+            # Не допускаем адреса с логином или паролем.
+            if parsed.username or parsed.password:
+                return ""
+
+            try:
+                port = parsed.port
+            except ValueError:
+                return ""
+
+            # Преобразуем международные домены в IDNA.
+            try:
+                ascii_host = hostname.encode("idna").decode("ascii")
+            except UnicodeError:
+                return ""
+
+            if not re.fullmatch(r"[a-zA-Z0-9.-]+", ascii_host):
+                return ""
+
+            if (
+                len(ascii_host) > 253
+                or ascii_host.startswith(".")
+                or ascii_host.endswith(".")
+                or ".." in ascii_host
+            ):
+                return ""
+
+            # Собираем корректный адрес.
+            netloc = ascii_host
+
+            if port is not None:
+                netloc += f":{port}"
+
+            path = quote(
+                parsed.path,
+                safe="/%:@!$&'()*+,;=-._~",
+            )
+
+            query = quote(
+                parsed.query,
+                safe="/?%:@!$&'()*+,;=-._~",
+            )
+
+            # Фрагмент сохраняется: он может вести
+            # на конкретный раздел статьи Wikipedia.
+            normalized = urlunsplit((
+                parsed.scheme.lower(),
+                netloc,
+                path,
+                query,
+                parsed.fragment,
+            ))
+
+            if len(normalized.encode("utf-8")) > 2048:
+                return ""
+
+            return normalized
+
+        return ""
 
     except Exception:
-        logger.warning("Ошибка обработки ссылки: %s", url)
+        logger.warning(
+            "Не удалось обработать ссылку: %s",
+            url,
+        )
         return ""
 
 
@@ -270,10 +359,7 @@ def search_once(query, region="wt-wt", max_results=7):
 
 
 def perform_web_search(query, detected, max_results=7):
-    queries = build_smart_queries(
-        query,
-        detected,
-    )
+    queries = build_smart_queries(query, detected)
 
     collected = []
     seen_urls = set()
@@ -297,6 +383,7 @@ def perform_web_search(query, detected, max_results=7):
                     continue
 
                 item["href"] = url
+
                 seen_urls.add(url)
                 collected.append(item)
 
@@ -309,8 +396,10 @@ def perform_web_search(query, detected, max_results=7):
                 search_query,
                 error,
             )
+
             errors.append(error)
 
+    # Дополнительная попытка поиска.
     if not collected:
         try:
             results = search_once(
@@ -330,6 +419,7 @@ def perform_web_search(query, detected, max_results=7):
                     continue
 
                 item["href"] = url
+
                 seen_urls.add(url)
                 collected.append(item)
 
@@ -346,10 +436,31 @@ def perform_web_search(query, detected, max_results=7):
 
 
 # =========================
-# ФОРМИРОВАНИЕ РЕЗУЛЬТАТОВ
+# ОЧИСТКА ТЕКСТА
+# =========================
+
+def clean_result_text(value, limit):
+    value = str(value or "")
+
+    value = html.unescape(value)
+
+    # Удаляем HTML-теги из описаний.
+    value = re.sub(r"<[^>]*>", "", value)
+
+    # Убираем лишние пробелы и переносы.
+    value = re.sub(r"\s+", " ", value).strip()
+
+    return value[:limit]
+
+
+# =========================
+# ВЫПОЛНЕНИЕ ПОИСКА
 # =========================
 
 async def execute_search(update, query):
+    if not update.message:
+        return
+
     query = normalize_query(query)
 
     if not query:
@@ -394,26 +505,17 @@ async def execute_search(update, query):
         response = (
             "TELEGRAM SEARCH\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
-            f"<b>ЗАПРОС</b>\n"
-            f"{html.escape(query)}\n\n"
-            f"<b>КАТЕГОРИЯ</b>\n"
-            f"{html.escape(category)}\n\n"
-            f"<b>РЕЗУЛЬТАТОВ: {len(results)}</b>\n\n"
+            f"ЗАПРОС\n{query}\n\n"
+            f"КАТЕГОРИЯ\n{category}\n\n"
+            f"РЕЗУЛЬТАТОВ: {len(results)}\n\n"
             "━━━━━━━━━━━━━━━━━━\n"
-            "<b>РЕЗУЛЬТАТЫ ПОИСКА</b>\n\n"
+            "РЕЗУЛЬТАТЫ ПОИСКА\n\n"
         )
 
+        keyboard = []
         count = 0
 
         for item in results:
-            raw_title = str(
-                item.get("title") or "Без названия"
-            )
-
-            raw_description = str(
-                item.get("body") or "Описание отсутствует."
-            )
-
             url = normalize_result_url(
                 item.get("href", "")
             )
@@ -421,36 +523,52 @@ async def execute_search(update, query):
             if not url:
                 continue
 
-            parsed_url = urlparse(url)
+            title = clean_result_text(
+                item.get("title") or "Без названия",
+                120,
+            )
 
-            title = html.escape(raw_title[:150])
-            description = html.escape(raw_description[:220])
-            safe_url = html.escape(url, quote=True)
-            domain = html.escape(parsed_url.netloc)
+            description = clean_result_text(
+                item.get("body") or "Описание отсутствует.",
+                180,
+            )
+
+            parsed = urlsplit(url)
+            domain = parsed.hostname or "Сайт"
 
             count += 1
 
             response += (
-                f"<b>{count:02d} / "
-                f"<a href='{safe_url}'>{title}</a></b>\n"
-                f"<code>{domain}</code>\n"
+                f"{count:02d}. {title}\n"
+                f"{domain}\n"
                 f"{description}\n\n"
             )
 
+            # Отдельная кнопка с прямым адресом сайта.
+            keyboard.append([
+                InlineKeyboardButton(
+                    text=f"Открыть результат {count}",
+                    url=url,
+                )
+            ])
+
         if count == 0:
             await status.edit_text(
-                "Не удалось получить корректные ссылки."
+                "Не удалось получить корректные ссылки.\n\n"
+                "Попробуйте другой запрос."
             )
             return
 
         response += (
             "━━━━━━━━━━━━━━━━━━\n"
-            f"<i>DuckDuckGo · Telegram Search {VERSION}</i>"
+            f"DuckDuckGo · Telegram Search {VERSION}"
         )
+
+        reply_markup = InlineKeyboardMarkup(keyboard)
 
         await status.edit_text(
             response,
-            parse_mode=ParseMode.HTML,
+            reply_markup=reply_markup,
             disable_web_page_preview=True,
         )
 
@@ -508,7 +626,10 @@ async def start_command(
                 )
 
         except FileNotFoundError:
-            logger.warning("Файл не найден: %s", filename)
+            logger.warning(
+                "Файл не найден: %s",
+                filename,
+            )
 
 
 # =========================
@@ -554,6 +675,7 @@ async def help_command(
 Автоматическое определение категории.
 Уточнение поискового запроса.
 До семи результатов.
+Прямые кнопки открытия сайтов.
 Обработка ссылок Wikipedia.
 
 КОМАНДЫ
