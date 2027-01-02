@@ -694,20 +694,29 @@ def normalize_result_url(url):
 
 def search_once(
     query,
-    region="wt-wt",
+    region="ru-ru",
     max_results=10,
     backend="auto",
 ):
-    with DDGS(timeout=15) as search:
-        results = search.text(
-            query,
-            region=region,
-            safesearch="moderate",
-            max_results=max_results,
-            backend=backend,
-        )
+    try:
+        with DDGS(timeout=20) as search:
+            results = search.text(
+                query,
+                region=region,
+                max_results=max_results,
+                backend="auto",
+            )
 
-        return list(results or [])
+            return list(results or [])
+
+    except Exception as error:
+        logging.warning(
+            "Search failed | region=%s | query=%s | error=%s",
+            region,
+            query,
+            error,
+        )
+        return []
 
 
 # =========================
