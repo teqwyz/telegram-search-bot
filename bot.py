@@ -1,3 +1,4 @@
+
 import os
 import re
 import html
@@ -51,16 +52,14 @@ VERSION = "v3.1.0"
 RELEASE_DATE = "January 2, 2027"
 
 CHANGELOG = [
-    "Rebuilt multilingual search processing.",
-    "Fixed Russian-language search handling.",
-    "Added individual search engine fallback.",
-    "Improved Yandex and Bing search support.",
-    "Improved mixed-language query detection.",
-    "Improved Russian query understanding.",
-    "Improved search relevance ranking.",
+    "Improved Russian-language search relevance.",
+    "Improved Russian word-form matching.",
+    "Rebuilt search result collection.",
+    "Improved multi-engine search fallback.",
+    "Reduced irrelevant query expansions.",
+    "Improved search result ranking.",
     "Improved duplicate result filtering.",
-    "Improved URL validation and normalization.",
-    "Preserved original search queries.",
+    "Preserved original Russian and English queries.",
     "Maintained the English-only interface.",
 ]
 
@@ -96,11 +95,6 @@ def run_flask():
 # SEARCH CONFIGURATION
 # =========================
 
-# IMPORTANT:
-# Search engines are called individually.
-# This avoids failures caused by passing a long
-# comma-separated backend list to DDGS.
-
 RUSSIAN_BACKENDS = [
     "yandex",
     "bing",
@@ -118,10 +112,6 @@ ENGLISH_BACKENDS = [
     "duckduckgo",
     "mojeek",
     "yahoo",
-]
-
-FALLBACK_BACKENDS = [
-    "auto",
 ]
 
 SEARCH_TIMEOUT = 10
@@ -212,6 +202,8 @@ STOP_WORDS = {
     "скажи", "посмотреть", "узнать", "самый", "самая",
     "самое", "есть", "был", "была", "были", "быть",
     "ли", "же", "или", "а", "но", "мог", "могут",
+    "такой", "такая", "такие", "это", "этот",
+    "создал", "основал", "разработал",
 
     "the", "a", "an", "and", "or", "of", "to",
     "in", "on", "is", "are", "was", "were",
@@ -284,7 +276,6 @@ def detect_language(query):
     if russian == 0 and english == 0:
         return "unknown"
 
-    # Russian wins when Cyrillic is present in a mixed query.
     if russian >= english and russian > 0:
         return "ru"
 
@@ -346,6 +337,100 @@ def smart_detect(query):
 # QUERY UNDERSTANDING
 # =========================
 
+QUERY_PATTERNS = [
+    (
+        r"^(?:кто такой|кто такая|кто такие|кто это)\s+",
+        "person",
+        "",
+    ),
+    (
+        r"^(?:who is|who are|who was|who were)\s+",
+        "person",
+        "",
+    ),
+    (
+        r"^(?:кто создал|кто основал|кто разработал)\s+",
+        "creator",
+        "",
+    ),
+    (
+        r"^(?:who created|who founded|who developed)\s+",
+        "creator",
+        "",
+    ),
+    (
+        r"^(?:что такое|что значит|что означает|значение слова)\s+",
+        "definition",
+        "",
+    ),
+    (
+        r"^(?:what is|what are|what does|what means)\s+",
+        "definition",
+        "",
+    ),
+    (
+        r"^(?:как работает|как устроен|как устроена|как устроено)\s+",
+        "how",
+        "",
+    ),
+    (
+        r"^(?:how does|how do|how is|how are|how it works)\s+",
+        "how",
+        "",
+    ),
+    (
+        r"^(?:почему|из-за чего|по какой причине)\s+",
+        "why",
+        "",
+    ),
+    (
+        r"^(?:why|what is the reason|why does|why do)\s+",
+        "why",
+        "",
+    ),
+    (
+        r"^(?:в каком году вышел|в каком году вышла|когда вышел|когда вышла|когда вышло|когда появилась|дата выхода)\s+",
+        "date",
+        "",
+    ),
+    (
+        r"^(?:when was|when did|when were|release date of)\s+",
+        "date",
+        "",
+    ),
+    (
+        r"^(?:где находится|где расположен|где расположена|местоположение)\s+",
+        "location",
+        "",
+    ),
+    (
+        r"^(?:where is|where are|where can i find|location of)\s+",
+        "location",
+        "",
+    ),
+    (
+        r"^(?:сколько стоит|какая цена|цена на)\s+",
+        "price",
+        "",
+    ),
+    (
+        r"^(?:how much is|how much does|what is the price of|price of)\s+",
+        "price",
+        "",
+    ),
+    (
+        r"^(?:последние новости|свежие новости|новости о)\s+",
+        "news",
+        "",
+    ),
+    (
+        r"^(?:latest news about|latest news on|news about|recent news about)\s+",
+        "news",
+        "",
+    ),
+]
+
+
 def understand_query(query):
     original = normalize_query(query)
     language = detect_language(original)
@@ -406,103 +491,9 @@ def understand_query(query):
             flags=re.IGNORECASE,
         )
 
-    patterns = [
-        (
-            r"^(?:кто такой|кто такая|кто такие|кто это)\s+",
-            "person",
-            "биография",
-        ),
-        (
-            r"^(?:who is|who are|who was|who were)\s+",
-            "person",
-            "biography",
-        ),
-        (
-            r"^(?:кто создал|кто основал|кто разработал)\s+",
-            "creator",
-            "создатель",
-        ),
-        (
-            r"^(?:who created|who founded|who developed)\s+",
-            "creator",
-            "creator",
-        ),
-        (
-            r"^(?:что такое|что значит|что означает|значение слова)\s+",
-            "definition",
-            "определение",
-        ),
-        (
-            r"^(?:what is|what are|what does|what means)\s+",
-            "definition",
-            "definition meaning",
-        ),
-        (
-            r"^(?:как работает|как устроен|как устроена|как устроено)\s+",
-            "how",
-            "принцип работы",
-        ),
-        (
-            r"^(?:how does|how do|how is|how are|how it works)\s+",
-            "how",
-            "how it works explanation",
-        ),
-        (
-            r"^(?:почему|из-за чего|по какой причине)\s+",
-            "why",
-            "причины объяснение",
-        ),
-        (
-            r"^(?:why|what is the reason|why does|why do)\s+",
-            "why",
-            "reasons explanation",
-        ),
-        (
-            r"^(?:в каком году вышел|в каком году вышла|когда вышел|когда вышла|когда вышло|когда появилась|дата выхода)\s+",
-            "date",
-            "дата выхода",
-        ),
-        (
-            r"^(?:when was|when did|when were|release date of)\s+",
-            "date",
-            "release date",
-        ),
-        (
-            r"^(?:где находится|где расположен|где расположена|местоположение)\s+",
-            "location",
-            "местоположение",
-        ),
-        (
-            r"^(?:where is|where are|where can i find|location of)\s+",
-            "location",
-            "location",
-        ),
-        (
-            r"^(?:сколько стоит|какая цена|цена на)\s+",
-            "price",
-            "цена стоимость",
-        ),
-        (
-            r"^(?:how much is|how much does|what is the price of|price of)\s+",
-            "price",
-            "price cost",
-        ),
-        (
-            r"^(?:последние новости|свежие новости|новости о)\s+",
-            "news",
-            "последние новости",
-        ),
-        (
-            r"^(?:latest news about|latest news on|news about|recent news about)\s+",
-            "news",
-            "latest news",
-        ),
-    ]
-
     intent = "general"
-    suffix = ""
 
-    for pattern, detected_intent, detected_suffix in patterns:
+    for pattern, detected_intent, suffix in QUERY_PATTERNS:
         if re.search(pattern, cleaned, flags=re.IGNORECASE):
             cleaned = re.sub(
                 pattern,
@@ -513,7 +504,6 @@ def understand_query(query):
             )
 
             intent = detected_intent
-            suffix = detected_suffix
             break
 
     cleaned = normalize_query(cleaned)
@@ -521,16 +511,10 @@ def understand_query(query):
     if not cleaned:
         cleaned = original
         intent = "general"
-        suffix = ""
-
-    search_query = cleaned
-
-    if suffix:
-        search_query = f"{cleaned} {suffix}"
 
     return {
         "original": original,
-        "search": normalize_query(search_query),
+        "search": original,
         "topic": cleaned,
         "intent": intent,
         "language": language,
@@ -544,51 +528,38 @@ def understand_query(query):
 def improve_query(query):
     query = normalize_query(query)
 
-    replacements = {
-        "в каком году вышел": "год выхода",
-        "в каком году появилась": "год появления",
-        "сколько лет": "возраст",
-        "кто создал": "создатель",
-        "кто основал": "основатель",
-        "кто разработал": "разработчик",
-        "где можно посмотреть": "смотреть",
-        "где можно скачать": "скачать",
-        "как называется": "название",
-        "какие есть": "список",
-        "расскажи историю": "история",
-
-        "what year was": "release year",
-        "who created": "creator",
-        "who founded": "founder",
-        "what is the name of": "name",
-        "how old is": "age",
-        "where can i watch": "watch",
-        "where can i buy": "buy",
-        "what are the best": "best",
-    }
-
-    lowered = query.lower()
-
-    for phrase, replacement in replacements.items():
-        if lowered.startswith(phrase + " "):
-            remainder = query[len(phrase):].strip()
-
-            if remainder:
-                return normalize_query(
-                    replacement + " " + remainder
-                )
-
+    # Do not rewrite natural-language questions.
+    # The original wording is often more accurate.
     return query
 
 
 def build_smart_queries(query, detected=None):
     understood = understand_query(query)
 
-    candidates = [
-        understood["original"],
-        understood["search"],
-        improve_query(understood["original"]),
-    ]
+    original = understood["original"]
+    topic = understood["topic"]
+    intent = understood["intent"]
+
+    candidates = [original]
+
+    # Add a topic-only variant only when a clear
+    # question prefix was detected.
+    if intent != "general" and topic:
+        candidates.append(topic)
+
+    # Add a limited intent-specific variant.
+    suffixes = {
+        "person": "биография" if understood["language"] == "ru" else "biography",
+        "creator": "создатель" if understood["language"] == "ru" else "creator",
+        "definition": "определение" if understood["language"] == "ru" else "definition",
+        "how": "принцип работы" if understood["language"] == "ru" else "how it works",
+        "news": "новости" if understood["language"] == "ru" else "news",
+    }
+
+    suffix = suffixes.get(intent)
+
+    if suffix and topic:
+        candidates.append(f"{topic} {suffix}")
 
     queries = []
     seen = set()
@@ -719,6 +690,98 @@ def normalize_result_url(url):
 
 
 # =========================
+# RUSSIAN WORD MATCHING
+# =========================
+
+RUSSIAN_SUFFIXES = sorted(
+    [
+        "иями", "ями", "ами", "иями",
+        "ого", "ему", "ому", "ими", "ыми",
+        "аться", "яться", "иться",
+        "авший", "явший", "ивший",
+        "атель", "итель",
+        "ение", "ание",
+        "иями", "ениях", "аниях",
+        "иями", "иями",
+        "овать", "евать",
+        "ского", "цкого",
+        "иями", "ями",
+        "ами", "иях",
+        "ать", "ять", "ить", "еть",
+        "ался", "алась", "ались",
+        "ался", "алось",
+        "али", "ала", "ало",
+        "ого", "его",
+        "ому", "ему",
+        "ыми", "ими",
+        "иях", "иях",
+        "ов", "ев",
+        "ей", "ам", "ям",
+        "ах", "ях",
+        "ы", "и", "а", "я",
+        "у", "ю", "е", "о",
+    ],
+    key=len,
+    reverse=True,
+)
+
+
+def russian_stem(word):
+    word = normalize_text(word)
+
+    if not re.search(r"[а-я]", word):
+        return word
+
+    for suffix in RUSSIAN_SUFFIXES:
+        if word.endswith(suffix):
+            root = word[:-len(suffix)]
+
+            if len(root) >= 4:
+                return root
+
+    return word
+
+
+def words_match(query_word, result_word):
+    query_word = normalize_text(query_word)
+    result_word = normalize_text(result_word)
+
+    if query_word == result_word:
+        return True
+
+    if (
+        re.search(r"[а-я]", query_word)
+        and re.search(r"[а-я]", result_word)
+    ):
+        query_root = russian_stem(query_word)
+        result_root = russian_stem(result_word)
+
+        if query_root == result_root:
+            return True
+
+        if (
+            len(query_root) >= 5
+            and len(result_root) >= 5
+            and (
+                query_root.startswith(result_root)
+                or result_root.startswith(query_root)
+            )
+        ):
+            return True
+
+    if min(len(query_word), len(result_word)) >= 5:
+        return (
+            SequenceMatcher(
+                None,
+                query_word,
+                result_word,
+            ).ratio() >= 0.88
+        )
+
+    return False
+
+
+# =========================
 # SEARCH ENGINE
 # =========================
 
@@ -732,19 +795,11 @@ def search_once(
 
     preferred_backends = get_search_backends(language)
 
-    # Try individual engines instead of sending
-    # a comma-separated list to DDGS.
-
-    backend_attempts = (
-        preferred_backends + FALLBACK_BACKENDS
-    )
-
     collected = []
     seen_urls = set()
-
     successful_engines = 0
 
-    for backend in backend_attempts:
+    for backend in preferred_backends:
         try:
             logger.info(
                 "Search attempt | backend=%s | region=%s | query=%s",
@@ -754,24 +809,19 @@ def search_once(
             )
 
             with DDGS(timeout=SEARCH_TIMEOUT) as search:
-                results = search.text(
-                    query,
-                    region=region,
-                    max_results=max_results,
-                    backend=backend,
+                results = list(
+                    search.text(
+                        query,
+                        region=region,
+                        max_results=max_results,
+                        backend=backend,
+                    ) or []
                 )
-
-                results = list(results or [])
 
             if not results:
-                logger.info(
-                    "No results | backend=%s | region=%s",
-                    backend,
-                    region,
-                )
                 continue
 
-            successful_engines += 1
+            valid_count = 0
 
             for item in results:
                 item = dict(item)
@@ -784,22 +834,24 @@ def search_once(
                     continue
 
                 item["href"] = url
-
                 seen_urls.add(url)
                 collected.append(item)
+                valid_count += 1
+
+            if valid_count:
+                successful_engines += 1
 
             logger.info(
-                "Search engine returned results | backend=%s | count=%s",
+                "Search source completed | backend=%s | valid=%s",
                 backend,
-                len(results),
+                valid_count,
             )
 
-            # One successful source is enough for a full result set.
-            # If it returned only a few results, try another source.
-            if len(collected) >= max_results:
-                break
-
-            if successful_engines >= 2 and collected:
+            # Collect from several engines before stopping.
+            if (
+                successful_engines >= 3
+                and len(collected) >= max_results
+            ):
                 break
 
         except Exception as error:
@@ -810,9 +862,40 @@ def search_once(
                 error,
             )
 
-            continue
+    # Use automatic fallback only if individual sources failed.
+    if not collected:
+        try:
+            with DDGS(timeout=SEARCH_TIMEOUT) as search:
+                results = list(
+                    search.text(
+                        query,
+                        region=region,
+                        max_results=max_results,
+                        backend="auto",
+                    ) or []
+                )
 
-    return collected[:max_results * 2]
+            for item in results:
+                item = dict(item)
+
+                url = normalize_result_url(
+                    item.get("href", "")
+                )
+
+                if not url or url in seen_urls:
+                    continue
+
+                item["href"] = url
+                seen_urls.add(url)
+                collected.append(item)
+
+        except Exception as error:
+            logger.warning(
+                "Automatic search fallback failed: %s",
+                error,
+            )
+
+    return collected
 
 
 # =========================
@@ -823,46 +906,64 @@ def relevance_score(item, query, topic=""):
     title = normalize_text(item.get("title") or "")
     body = normalize_text(item.get("body") or "")
 
-    full_text = title + " " + body
+    title_words = tokenize(title)
+    body_words = tokenize(body)
 
-    query_words = set(tokenize(query))
-    topic_words = set(tokenize(topic))
+    # The topic is more important than question words.
+    topic_words = list(dict.fromkeys(tokenize(topic)))
+    query_words = list(dict.fromkeys(tokenize(query)))
 
-    if not query_words:
+    primary_words = topic_words or query_words
+
+    if not primary_words:
         return 0
 
     score = 0
+    matched_words = 0
+    title_matches = 0
 
-    title_words = set(tokenize(title))
-    body_words = set(tokenize(body))
-
-    for word in query_words:
-        if word in title_words:
-            score += 5
-
-        elif any(
-            word in token or token in word
+    for word in primary_words:
+        title_match = any(
+            words_match(word, token)
             for token in title_words
-            if min(len(word), len(token)) >= 4
-        ):
-            score += 2
+        )
 
-        if word in body_words:
-            score += 1
+        body_match = any(
+            words_match(word, token)
+            for token in body_words
+        )
 
-    for word in topic_words:
-        if word in title_words:
+        if title_match:
+            score += 9
+            matched_words += 1
+            title_matches += 1
+
+        elif body_match:
             score += 3
-        elif word in body_words:
-            score += 1
+            matched_words += 1
 
-    normalized_query = normalize_text(query)
+        else:
+            score -= 2
+
+    coverage = matched_words / max(len(primary_words), 1)
+
+    score += int(coverage * 15)
+    score += title_matches * 2
+
+    normalized_topic = normalize_text(topic)
     normalized_title = normalize_text(title)
+    normalized_full_text = title + " " + body
+
+    if normalized_topic and normalized_topic in normalized_title:
+        score += 18
+
+    elif normalized_topic and normalized_topic in normalized_full_text:
+        score += 8
+
+    # Small bonus for exact original query.
+    normalized_query = normalize_text(query)
 
     if normalized_query in normalized_title:
-        score += 10
-
-    if normalized_query in full_text:
         score += 4
 
     return score
@@ -913,9 +1014,8 @@ def perform_web_search(query, detected=None, max_results=MAX_RESULTS):
     collected = []
     seen_urls = set()
 
-    # Original query is always searched first.
-    # Russian queries remain Russian.
-    # No automatic translation is performed.
+    # Search all prepared variants and regions.
+    # Do not stop after collecting a small number of results.
 
     for search_query in queries:
         for region in regions:
@@ -954,12 +1054,6 @@ def perform_web_search(query, detected=None, max_results=MAX_RESULTS):
                 seen_urls.add(url)
                 collected.append(item)
 
-            if len(collected) >= max_results * 2:
-                break
-
-        if len(collected) >= max_results * 2:
-            break
-
     if not collected:
         return []
 
@@ -972,6 +1066,10 @@ def perform_web_search(query, detected=None, max_results=MAX_RESULTS):
     titles = []
 
     for item in collected:
+        # Avoid returning results with almost no topic match.
+        if item.get("_score", 0) < 3:
+            continue
+
         title = item.get("title") or ""
 
         if is_duplicate_title(title, titles):
@@ -1141,7 +1239,6 @@ async def execute_search(update, query):
             f"<i>Web Search · Telegram Search {VERSION}</i>"
         )
 
-        # Telegram message limit protection.
         if len(response) > 3900:
             response = response[:3850]
             response += "\n\n<i>Telegram Search</i>"
