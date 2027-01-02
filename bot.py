@@ -44,17 +44,18 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v5"
+VERSION = "v6"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
-    "Добавлено ранжирование результатов по релевантности.",
-    "Улучшена обработка русскоязычных запросов.",
-    "Добавлено сравнение заголовков и описаний.",
-    "Улучшено удаление повторяющихся результатов.",
-    "Добавлено несколько вариантов поискового запроса.",
-    "Улучшен сбор результатов из разных источников.",
-    "Сохранены команды и категории предыдущей версии.",
+    "Добавлено автоматическое определение языка.",
+    "Улучшено понимание русского языка.",
+    "Добавлено полноценное распознавание английских запросов.",
+    "Добавлена обработка смешанных языков.",
+    "Улучшено определение намерений пользователя.",
+    "Добавлено ранжирование результатов.",
+    "Улучшен поиск на русском и английском языках.",
+    "Добавлено удаление повторяющихся результатов.",
 ]
 
 logging.basicConfig(
@@ -95,15 +96,18 @@ CATEGORIES = {
         "альбом", "слушать", "исполнитель", "группа",
         "дискография", "текст песни", "lyrics", "song",
         "songs", "album", "music", "spotify",
-        "яндекс музыка", "apple music", "soundcloud",
-        "mp3", "концерт", "гитарный рифф",
+        "apple music", "soundcloud", "mp3", "concert",
+        "музыкальная группа", "гитарный рифф",
+        "track", "band", "singer", "artist",
+        "discography", "playlist", "guitar riff",
     ],
 
     "Видео": [
         "видео", "ютуб", "youtube", "фильм", "фильмы",
         "кино", "сериал", "серия", "трейлер", "смотреть",
         "видеоклип", "video", "movie", "movies", "series",
-        "trailer", "vk видео", "rutube",
+        "trailer", "vk видео", "rutube", "watch",
+        "cinema", "episode", "documentary", "short film",
     ],
 
     "Товары": [
@@ -111,6 +115,9 @@ CATEGORIES = {
         "товар", "магазин", "сколько стоит", "где купить",
         "сравнить цены", "отзывы", "ozon",
         "wildberries", "wb", "marketplace", "куплю",
+        "buy", "price", "cost", "shop", "store",
+        "order", "reviews", "where to buy",
+        "how much does", "product comparison",
     ],
 
     "Знания": [
@@ -118,8 +125,11 @@ CATEGORIES = {
         "что такое", "биография", "определение",
         "значение слова", "энциклопедия", "почему",
         "как работает", "как устроен", "объясни",
-        "история", "факты о", "when", "why",
-        "what is", "who is", "расскажи",
+        "история", "факты о", "расскажи",
+        "who is", "what is", "why", "how does",
+        "how do", "biography", "definition",
+        "meaning", "history of", "facts about",
+        "explain", "tell me about", "how it works",
     ],
 
     "Карты": [
@@ -128,6 +138,9 @@ CATEGORIES = {
         "местоположение", "построить маршрут",
         "на карте", "расстояние до", "coordinates",
         "google maps", "яндекс карты",
+        "where is", "location of", "address",
+        "directions", "how to get to", "map",
+        "near me", "distance to", "coordinates",
     ],
 
     "Новости": [
@@ -136,29 +149,45 @@ CATEGORIES = {
         "последние новости", "свежие новости",
         "новости сегодня", "обновления",
         "latest news", "breaking news",
+        "news today", "recent news",
+        "current events", "what happened",
+        "latest updates",
     ],
 }
 
 
 # =========================
-# СЛОВА ДЛЯ ОБРАБОТКИ
+# СТОП-СЛОВА
 # =========================
 
 STOP_WORDS = {
+    # Русский
     "и", "в", "во", "на", "с", "со", "по", "к", "ко",
     "из", "у", "о", "об", "от", "до", "за", "для",
     "при", "над", "под", "это", "этот", "эта", "эти",
     "как", "что", "кто", "где", "когда", "почему",
-    "можно", "мне", "меня", "ты", "вы", "мне",
-    "пожалуйста", "расскажи", "объясни", "найди",
-    "подскажи", "скажи", "посмотреть", "узнать",
-    "самый", "самая", "самое", "есть", "был", "была",
-    "были", "быть", "ли", "же", "или", "а", "но",
+    "можно", "мне", "меня", "ты", "вы", "пожалуйста",
+    "расскажи", "объясни", "найди", "подскажи",
+    "скажи", "посмотреть", "узнать", "самый", "самая",
+    "самое", "есть", "был", "была", "были", "быть",
+    "ли", "же", "или", "а", "но", "мог", "могут",
+
+    # Английский
     "the", "a", "an", "and", "or", "of", "to",
     "in", "on", "is", "are", "was", "were",
     "who", "what", "where", "when", "why", "how",
+    "can", "could", "would", "should", "please",
+    "tell", "me", "about", "find", "search",
+    "for", "does", "do", "did", "it", "its",
+    "this", "that", "these", "those", "with",
+    "from", "at", "by", "be", "been", "being",
+    "has", "have", "had", "my", "your",
 }
 
+
+# =========================
+# НОРМАЛИЗАЦИЯ
+# =========================
 
 def normalize_query(query):
     query = str(query or "").strip()
@@ -193,6 +222,51 @@ def contains_keyword(text, keyword):
 
 
 # =========================
+# ОПРЕДЕЛЕНИЕ ЯЗЫКА
+# =========================
+
+def detect_language(query):
+    """
+    Определяет русский, английский или смешанный язык.
+    """
+
+    text = str(query or "").lower()
+
+    russian = len(re.findall(r"[а-яё]", text))
+    english = len(re.findall(r"[a-z]", text))
+
+    if russian == 0 and english == 0:
+        return "unknown"
+
+    if russian > 0 and english > 0:
+        if russian >= english * 1.5:
+            return "ru"
+
+        if english >= russian * 1.5:
+            return "en"
+
+        return "mixed"
+
+    if russian > 0:
+        return "ru"
+
+    return "en"
+
+
+def get_search_regions(language):
+    if language == "ru":
+        return ["ru-ru", "wt-wt"]
+
+    if language == "en":
+        return ["us-en", "uk-en", "wt-wt"]
+
+    if language == "mixed":
+        return ["wt-wt", "ru-ru", "us-en"]
+
+    return ["wt-wt", "ru-ru", "us-en"]
+
+
+# =========================
 # ОПРЕДЕЛЕНИЕ КАТЕГОРИИ
 # =========================
 
@@ -223,6 +297,7 @@ def smart_detect(query):
 
 def understand_query(query):
     original = normalize_query(query)
+    language = detect_language(original)
 
     if not original:
         return {
@@ -230,11 +305,13 @@ def understand_query(query):
             "search": "",
             "topic": "",
             "intent": "general",
+            "language": "unknown",
         }
 
     cleaned = original
 
     prefixes = [
+        # Русский
         r"пожалуйста\s+",
         r"можешь\s+",
         r"можно\s+",
@@ -249,11 +326,26 @@ def understand_query(query):
         r"объясни\s+",
         r"хочу узнать\s+",
         r"мне нужно узнать\s+",
-        r"мне нужна информация о\s+",
         r"подскажи мне\s+",
         r"подскажи\s+",
         r"скажи мне\s+",
         r"скажи\s+",
+
+        # Английский
+        r"please\s+",
+        r"can you\s+",
+        r"could you\s+",
+        r"would you\s+",
+        r"tell me\s+",
+        r"find me\s+",
+        r"find\s+",
+        r"search for\s+",
+        r"look up\s+",
+        r"look for\s+",
+        r"explain\s+",
+        r"show me\s+",
+        r"i want to know\s+",
+        r"i would like to know\s+",
     ]
 
     for pattern in prefixes:
@@ -266,45 +358,100 @@ def understand_query(query):
         )
 
     patterns = [
+        # ЛИЧНОСТЬ
         (
             r"^(?:кто такой|кто такая|кто такие|кто это)\s+",
             "person",
             "биография",
         ),
         (
+            r"^(?:who is|who are|who was|who were)\s+",
+            "person",
+            "biography",
+        ),
+
+        # ОПРЕДЕЛЕНИЕ
+        (
             r"^(?:что такое|что значит|что означает|значение слова)\s+",
             "definition",
             "определение",
         ),
+        (
+            r"^(?:what is|what are|what does|what means)\s+",
+            "definition",
+            "definition meaning",
+        ),
+
+        # ПРИНЦИП РАБОТЫ
         (
             r"^(?:как работает|как устроен|как устроена|как устроено)\s+",
             "how",
             "принцип работы",
         ),
         (
+            r"^(?:how does|how do|how is|how are|how it works)\s+",
+            "how",
+            "how it works explanation",
+        ),
+
+        # ПРИЧИНЫ
+        (
             r"^(?:почему|из-за чего|по какой причине)\s+",
             "why",
             "причины объяснение",
         ),
+        (
+            r"^(?:why|what is the reason|why does|why do)\s+",
+            "why",
+            "reasons explanation",
+        ),
+
+        # ДАТА
         (
             r"^(?:в каком году вышел|в каком году вышла|когда вышел|когда вышла|когда вышло|когда появилась|дата выхода)\s+",
             "date",
             "дата выхода",
         ),
         (
+            r"^(?:when was|when did|when were|release date of)\s+",
+            "date",
+            "release date",
+        ),
+
+        # МЕСТОПОЛОЖЕНИЕ
+        (
             r"^(?:где находится|где расположен|где расположена|местоположение)\s+",
             "location",
             "местоположение",
         ),
+        (
+            r"^(?:where is|where are|where can i find|location of)\s+",
+            "location",
+            "location",
+        ),
+
+        # ЦЕНА
         (
             r"^(?:сколько стоит|какая цена|цена на)\s+",
             "price",
             "цена стоимость",
         ),
         (
+            r"^(?:how much is|how much does|what is the price of|price of)\s+",
+            "price",
+            "price cost",
+        ),
+
+        # НОВОСТИ
+        (
             r"^(?:последние новости|свежие новости|новости о)\s+",
             "news",
             "последние новости",
+        ),
+        (
+            r"^(?:latest news about|latest news on|news about|recent news about)\s+",
+            "news",
+            "latest news",
         ),
     ]
 
@@ -320,6 +467,7 @@ def understand_query(query):
                 count=1,
                 flags=re.IGNORECASE,
             )
+
             intent = detected_intent
             suffix = detected_suffix
             break
@@ -341,17 +489,19 @@ def understand_query(query):
         "search": normalize_query(search_query),
         "topic": cleaned,
         "intent": intent,
+        "language": language,
     }
 
 
 # =========================
-# УЛУЧШЕНИЕ ФОРМУЛИРОВОК
+# УЛУЧШЕНИЕ ЗАПРОСОВ
 # =========================
 
 def improve_query(query):
     query = normalize_query(query)
 
     replacements = {
+        # Русский
         "в каком году вышел": "год выхода",
         "в каком году появилась": "год появления",
         "сколько лет": "возраст",
@@ -362,6 +512,16 @@ def improve_query(query):
         "как называется": "название",
         "какие есть": "список",
         "расскажи историю": "история",
+
+        # Английский
+        "what year was": "release year",
+        "who created": "creator",
+        "who founded": "founder",
+        "what is the name of": "name",
+        "how old is": "age",
+        "where can i watch": "watch",
+        "where can i buy": "buy",
+        "what are the best": "best",
     }
 
     lowered = query.lower()
@@ -381,26 +541,22 @@ def improve_query(query):
 def build_smart_queries(query, detected=None):
     understood = understand_query(query)
 
-    original = understood["original"]
-    smart_query = understood["search"]
-    improved = improve_query(original)
+    candidates = [
+        understood["search"],
+        understood["original"],
+        improve_query(understood["original"]),
+    ]
 
     queries = []
+    seen = set()
 
-    for candidate in (
-        smart_query,
-        original,
-        improved,
-    ):
+    for candidate in candidates:
         candidate = normalize_query(candidate)
+        key = candidate.lower()
 
-        if (
-            candidate
-            and candidate.lower() not in {
-                item.lower() for item in queries
-            }
-        ):
+        if candidate and key not in seen:
             queries.append(candidate)
+            seen.add(key)
 
     return queries[:4]
 
@@ -538,7 +694,7 @@ def normalize_result_url(url):
 
 def search_once(
     query,
-    region="ru-ru",
+    region="wt-wt",
     max_results=10,
     backend="auto",
 ):
@@ -555,7 +711,7 @@ def search_once(
 
 
 # =========================
-# ОЦЕНКА РЕЛЕВАНТНОСТИ
+# РЕЛЕВАНТНОСТЬ
 # =========================
 
 def relevance_score(item, query, topic=""):
@@ -572,40 +728,36 @@ def relevance_score(item, query, topic=""):
 
     score = 0
 
-    # Совпадения в заголовке важнее совпадений в описании.
+    title_words = set(tokenize(title))
+    body_words = set(tokenize(body))
+
     for word in query_words:
-        if word in title:
+        if word in title_words:
             score += 5
         elif any(
             word in token or token in word
-            for token in tokenize(title)
+            for token in title_words
             if min(len(word), len(token)) >= 4
         ):
             score += 2
 
-        if word in body:
+        if word in body_words:
             score += 1
 
-    # Совпадения с основной темой.
     for word in topic_words:
-        if word in title:
+        if word in title_words:
             score += 3
-        elif word in body:
+        elif word in body_words:
             score += 1
 
-    # Дополнительный балл за точную фразу.
     normalized_query = normalize_query(query).lower()
     normalized_title = normalize_query(title).lower()
 
-    if normalized_query and normalized_query in normalized_title:
+    if normalized_query in normalized_title:
         score += 10
 
-    if normalized_query and normalized_query in full_text:
+    if normalized_query in full_text:
         score += 4
-
-    # Не допускаем чрезмерного преимущества длинных описаний.
-    if len(title) > 15:
-        score += 1
 
     return score
 
@@ -635,7 +787,7 @@ def is_duplicate_title(title, existing_titles):
 
 
 # =========================
-# СБОР И РАНЖИРОВАНИЕ
+# МНОГОЯЗЫЧНЫЙ ПОИСК
 # =========================
 
 def perform_web_search(query, detected=None, max_results=7):
@@ -645,37 +797,35 @@ def perform_web_search(query, detected=None, max_results=7):
         return []
 
     understood = understand_query(query)
+
     topic = understood["topic"]
+    language = understood["language"]
 
     queries = build_smart_queries(
         query,
         detected,
     )
 
+    regions = get_search_regions(language)
+
     attempts = []
 
     for search_query in queries:
-        attempts.append((
-            search_query,
-            "ru-ru",
-            "auto",
-        ))
+        for region in regions:
+            attempts.append((
+                search_query,
+                region,
+                "auto",
+            ))
 
+    # Дополнительные поисковые источники.
     if queries:
         attempts.append((
             queries[0],
             "wt-wt",
-            "auto",
-        ))
-
-    if len(queries) > 1:
-        attempts.append((
-            queries[-1],
-            "wt-wt",
             "bing",
         ))
 
-    if queries:
         attempts.append((
             queries[0],
             "wt-wt",
@@ -686,13 +836,11 @@ def perform_web_search(query, detected=None, max_results=7):
     seen_urls = set()
     errors = []
 
-    # Собираем результаты из нескольких попыток.
-    # Не прекращаем поиск после первых семи ссылок.
-
     for search_query, region, backend in attempts:
         try:
             logger.info(
-                "Поиск: backend=%s region=%s query=%s",
+                "Search | language=%s | backend=%s | region=%s | query=%s",
+                language,
                 backend,
                 region,
                 search_query,
@@ -716,7 +864,6 @@ def perform_web_search(query, detected=None, max_results=7):
                     continue
 
                 item["href"] = url
-                seen_urls.add(url)
 
                 item["_score"] = relevance_score(
                     item,
@@ -724,14 +871,16 @@ def perform_web_search(query, detected=None, max_results=7):
                     topic,
                 )
 
+                seen_urls.add(url)
                 collected.append(item)
 
         except Exception as error:
             logger.warning(
-                "Ошибка источника %s: %s",
+                "Search source error %s: %s",
                 backend,
                 error,
             )
+
             errors.append(error)
 
     if not collected:
@@ -742,13 +891,11 @@ def perform_web_search(query, detected=None, max_results=7):
 
         return []
 
-    # Сначала самые релевантные результаты.
     collected.sort(
         key=lambda item: item.get("_score", 0),
         reverse=True,
     )
 
-    # Убираем похожие заголовки.
     final_results = []
     titles = []
 
@@ -803,11 +950,12 @@ async def execute_search(update, query):
         return
 
     status = await update.message.reply_text(
-        "Анализирую запрос и выполняю поиск..."
+        "Определяю язык и выполняю поиск..."
     )
 
     try:
         detected = smart_detect(query)
+        understood = understand_query(query)
 
         results = await asyncio.to_thread(
             perform_web_search,
@@ -823,12 +971,22 @@ async def execute_search(update, query):
             )
             return
 
-        understood = understand_query(query)
-
         category = (
             " · ".join(detected)
             if detected
             else "Общий поиск"
+        )
+
+        language_names = {
+            "ru": "Русский",
+            "en": "English",
+            "mixed": "Русский + English",
+            "unknown": "Не определён",
+        }
+
+        language_name = language_names.get(
+            understood["language"],
+            "Не определён",
         )
 
         response = (
@@ -836,6 +994,8 @@ async def execute_search(update, query):
             "━━━━━━━━━━━━━━━━━━\n\n"
             f"<b>ЗАПРОС</b>\n"
             f"{html.escape(query)}\n\n"
+            f"<b>ЯЗЫК</b>\n"
+            f"{html.escape(language_name)}\n\n"
             f"<b>КАТЕГОРИЯ</b>\n"
             f"{html.escape(category)}\n\n"
             f"<b>ТИП ЗАПРОСА</b>\n"
@@ -921,18 +1081,23 @@ async def start_command(
     await update.message.reply_text(
         f"""TELEGRAM SEARCH {VERSION}
 
+Information without borders.
+
 Информация без границ.
 
-Улучшенный поиск в интернете.
-Автоматическое определение категорий.
-Ранжирование результатов.
-Прямые ссылки и краткие описания.
+Bilingual internet search.
+Поиск на русском и английском.
+
+Automatic language detection.
+Автоматическое определение языка.
 
 Отправьте поисковый запрос.
 
+Send your search query.
+
 Используйте /search для расширенного поиска.
 
-Просто. Быстро. Свободно."""
+Simply. Fast. Free."""
     )
 
     for filename, caption in [
@@ -975,7 +1140,9 @@ async def search_command(
     if not query:
         await update.message.reply_text(
             "Использование:\n/search запрос\n\n"
-            "Например:\n/search история Metallica"
+            "Usage:\n/search query\n\n"
+            "Например:\n/search история Metallica\n"
+            "Example:\n/search Metallica history"
         )
         return
 
@@ -996,26 +1163,38 @@ async def help_command(
     await update.message.reply_text(
         f"""TELEGRAM SEARCH {VERSION}
 
-ВОЗМОЖНОСТИ
+ВОЗМОЖНОСТИ / FEATURES
 
-Обработка запросов.
-Распознавание намерений пользователя.
-Обработка разговорных формулировок.
-Автоматическое определение категории.
+Русский и английский языки.
+Russian and English support.
+
+Автоматическое определение языка.
+Automatic language detection.
+
+Распознавание намерений.
+Intent recognition.
+
 Ранжирование результатов.
-Удаление повторяющихся ссылок.
+Search result ranking.
+
+Удаление повторяющихся результатов.
+Duplicate removal.
+
 До семи результатов.
+Up to seven results.
 
-КОМАНДЫ
+КОМАНДЫ / COMMANDS
 
-/start — Запуск
-/search — Поиск в интернете
-/help — Помощь
-/about — О проекте
-/updates — История обновлений
-/admin — Панель администратора
+/start — Запуск / Start
+/search — Поиск / Search
+/help — Помощь / Help
+/about — О проекте / About
+/updates — Обновления / Updates
+/admin — Администратор / Admin
 
-Отправьте обычное сообщение, чтобы начать поиск."""
+Отправьте сообщение, чтобы начать поиск.
+
+Send a message to start searching."""
     )
 
 
@@ -1033,22 +1212,26 @@ async def about_command(
     await update.message.reply_text(
         f"""TELEGRAM SEARCH {VERSION}
 
-О ПРОЕКТЕ
+О ПРОЕКТЕ / ABOUT
 
 Независимый поисковый инструмент
 с интерфейсом Telegram.
 
-НАШИ ПРИНЦИПЫ
+An independent search tool
+with a Telegram interface.
+
+НАШИ ПРИНЦИПЫ / OUR PRINCIPLES
 
 Свободный доступ к информации.
-Минимализм.
-Скорость.
-Удобство.
+Free access to information.
+
+Минимализм. Minimalism.
+Скорость. Speed.
+Удобство. Convenience.
 
 Технологии должны служить людям.
 
-Ничего лишнего.
-Только необходимое."""
+Technology should serve people."""
     )
 
 
@@ -1127,6 +1310,7 @@ async def admin_command(
 
 СОСТОЯНИЕ: РАБОТАЕТ
 ПОИСКОВАЯ СИСТЕМА: АКТИВНА
+ЯЗЫКИ: RU / EN
 КАТЕГОРИЙ: {len(CATEGORIES)}
 
 АДМИНИСТРАТОР: ПОДТВЕРЖДЁН
@@ -1158,11 +1342,11 @@ async def handle_message(
 
 async def set_bot_commands(application: Application):
     commands = [
-        BotCommand("start", "Запуск"),
-        BotCommand("search", "Поиск в интернете"),
-        BotCommand("help", "Помощь"),
-        BotCommand("about", "О проекте"),
-        BotCommand("updates", "История обновлений"),
+        BotCommand("start", "Запуск / Start"),
+        BotCommand("search", "Поиск / Search"),
+        BotCommand("help", "Помощь / Help"),
+        BotCommand("about", "О проекте / About"),
+        BotCommand("updates", "Обновления / Updates"),
     ]
 
     await application.bot.delete_my_commands(
