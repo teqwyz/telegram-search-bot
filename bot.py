@@ -1,3 +1,4 @@
+
 import os
 import re
 import html
@@ -26,8 +27,6 @@ from telegram import (
 )
 
 from telegram.constants import ParseMode
-from telegram.error import TelegramError
-
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -51,7 +50,7 @@ RELEASE_DATE = "2 января 2027"
 CHANGELOG = [
     "Исправлено меню команд Telegram.",
     "Активирована команда /search.",
-    "Улучшен интеллектуальный поиск.",
+    "Улучшено понимание поисковых запросов.",
     "Сохранены категории поиска.",
     "Сохранена обработка ссылок Wikipedia.",
 ]
@@ -144,9 +143,9 @@ CATEGORIES = {
 # =========================
 
 def normalize_query(query):
-    query = query.strip()
+    query = str(query or "").strip()
     query = re.sub(r"\s+", " ", query)
-    return query
+    return query.strip(" ?!.,;:")
 
 
 def contains_keyword(text, keyword):
@@ -181,10 +180,143 @@ def smart_detect(query):
     )
 
 
+def understand_query(query):
+    original = normalize_query(query)
+
+    if not original:
+        return {
+            "original": "",
+            "search": "",
+            "intent": "general",
+        }
+
+    cleaned = original
+
+    # Убираем разговорные вступления.
+    prefixes = [
+        r"найди мне ",
+        r"найди ",
+        r"поищи мне ",
+        r"поищи ",
+        r"загугли ",
+        r"расскажи мне ",
+        r"расскажи ",
+        r"объясни мне ",
+        r"объясни ",
+        r"хочу узнать ",
+        r"мне нужно узнать ",
+        r"мне нужна информация о ",
+        r"подскажи ",
+        r"скажи мне ",
+        r"скажи ",
+    ]
+
+    for pattern in prefixes:
+        cleaned = re.sub(
+            pattern,
+            "",
+            cleaned,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+
+    intent = "general"
+    suffix = ""
+
+    # Определяем тип вопроса.
+    patterns = [
+        (
+            r"^(?:кто такой|кто такая|кто такие)\s+",
+            "person",
+            "биография",
+        ),
+        (
+            r"^(?:что такое|что значит|значение слова)\s+",
+            "definition",
+            "определение",
+        ),
+        (
+            r"^(?:как работает|как устроен|принцип работы)\s+",
+            "how",
+            "принцип работы",
+        ),
+        (
+            r"^(?:почему|из-за чего)\s+",
+            "why",
+            "причины объяснение",
+        ),
+        (
+            r"^(?:когда вышел|когда появилась|дата выхода)\s+",
+            "date",
+            "дата выхода",
+        ),
+        (
+            r"^(?:где находится|где расположен|местоположение)\s+",
+            "location",
+            "местоположение",
+        ),
+        (
+            r"^(?:сколько стоит|какая цена|цена на)\s+",
+            "price",
+            "цена стоимость",
+        ),
+        (
+            r"^(?:последние новости|свежие новости|новости о)\s+",
+            "news",
+            "последние новости",
+        ),
+    ]
+
+    for pattern, detected_intent, detected_suffix in patterns:
+        if re.search(pattern, cleaned, flags=re.IGNORECASE):
+            cleaned = re.sub(
+                pattern,
+                "",
+                cleaned,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+
+            intent = detected_intent
+            suffix = detected_suffix
+            break
+
+    cleaned = normalize_query(cleaned)
+
+    if not cleaned:
+        cleaned = original
+        intent = "general"
+        suffix = ""
+
+    search_query = cleaned
+
+    if suffix:
+        search_query = f"{cleaned} {suffix}"
+
+    return {
+        "original": original,
+        "search": normalize_query(search_query),
+        "intent": intent,
+    }
+
+
 def build_smart_queries(query, detected):
-    # Не добавляем к запросу искусственные слова:
-    # это может ухудшить релевантность результатов.
-    return [normalize_query(query)]
+    understood = understand_query(query)
+
+    original = understood["original"]
+    smart_query = understood["search"]
+
+    queries = []
+
+    if smart_query:
+        queries.append(smart_query)
+
+    if original and original.lower() not in {
+        item.lower() for item in queries
+    }:
+        queries.append(original)
+
+    return queries
 
 
 # =========================
@@ -347,12 +479,12 @@ def perform_web_search(query, detected, max_results=7):
     if not query:
         return []
 
+    queries = build_smart_queries(query, detected)
+
     collected = []
     seen_urls = set()
     errors = []
 
-    # Пробуем разные источники поиска.
-    # Если один источник недоступен, переходим к следующему.
     backends = (
         "auto",
         "bing",
@@ -368,56 +500,58 @@ def perform_web_search(query, detected, max_results=7):
         "us-en",
     )
 
-    for backend in backends:
-        for region in regions:
-            try:
-                logger.info(
-                    "Поиск: backend=%s, region=%s, query=%s",
-                    backend,
-                    region,
-                    query,
-                )
-
-                results = search_once(
-                    query,
-                    region=region,
-                    max_results=max_results,
-                    backend=backend,
-                )
-
-                for item in results:
-                    item = dict(item)
-
-                    url = normalize_result_url(
-                        item.get("href", "")
+    for search_query in queries:
+        for backend in backends:
+            for region in regions:
+                try:
+                    logger.info(
+                        "Поиск: backend=%s, region=%s, query=%s",
+                        backend,
+                        region,
+                        search_query,
                     )
 
-                    if not url or url in seen_urls:
-                        continue
+                    results = search_once(
+                        search_query,
+                        region=region,
+                        max_results=max_results,
+                        backend=backend,
+                    )
 
-                    item["href"] = url
-                    seen_urls.add(url)
-                    collected.append(item)
+                    for item in results:
+                        item = dict(item)
 
-                if len(collected) >= max_results:
-                    return collected[:max_results]
+                        url = normalize_result_url(
+                            item.get("href", "")
+                        )
 
-            except Exception as error:
-                logger.warning(
-                    "Источник %s недоступен в регионе %s: %s",
-                    backend,
-                    region,
-                    error,
-                )
-                errors.append(error)
+                        if not url or url in seen_urls:
+                            continue
+
+                        item["href"] = url
+                        seen_urls.add(url)
+                        collected.append(item)
+
+                    if len(collected) >= max_results:
+                        return collected[:max_results]
+
+                except Exception as error:
+                    logger.warning(
+                        "Источник %s недоступен в регионе %s: %s",
+                        backend,
+                        region,
+                        error,
+                    )
+
+                    errors.append(error)
 
     if collected:
         return collected[:max_results]
 
     if errors:
-        logger.exception(
-            "Не удалось выполнить поиск ни через один источник",
-            exc_info=errors[-1],
+        logger.error(
+            "Все поисковые источники завершились ошибкой: %s",
+            errors[-1],
         )
 
         raise RuntimeError(
@@ -468,6 +602,7 @@ async def execute_search(update, query):
 
     try:
         detected = smart_detect(query)
+        understood = understand_query(query)
 
         results = await asyncio.to_thread(
             perform_web_search,
@@ -653,9 +788,9 @@ async def help_command(
 
 ВОЗМОЖНОСТИ
 
-Интеллектуальный поиск.
+Интеллектуальная обработка запросов.
+Определение намерения пользователя.
 Автоматическое определение категории.
-Уточнение поискового запроса.
 До семи результатов.
 Обработка ссылок Wikipedia.
 
