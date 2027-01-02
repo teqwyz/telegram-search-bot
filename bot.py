@@ -196,13 +196,13 @@ async def start_command(
         "Краткие описания."
     )
 
-    with open("wallpaper_durov.jpg", "rb") as photo:
+    with open("wallpaper_durov.JPG", "rb") as photo:
         await update.message.reply_photo(
             photo=photo,
             caption="Durov Minimalism"
         )
 
-    with open("wallpaper_search.jpg", "rb") as photo:
+    with open("wallpaper_search.JPG", "rb") as photo:
         await update.message.reply_photo(
             photo=photo,
             caption="Telegram Search"
