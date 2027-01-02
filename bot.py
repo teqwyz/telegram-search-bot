@@ -1,4 +1,3 @@
-
 import os
 import re
 import html
@@ -53,10 +52,11 @@ RELEASE_DATE = "January 2, 2027"
 
 CHANGELOG = [
     "Rebuilt multilingual search processing.",
-    "Improved Russian query understanding.",
-    "Added Yandex to Russian search sources.",
-    "Added multiple search engine fallback.",
+    "Fixed Russian-language search handling.",
+    "Added individual search engine fallback.",
+    "Improved Yandex and Bing search support.",
     "Improved mixed-language query detection.",
+    "Improved Russian query understanding.",
     "Improved search relevance ranking.",
     "Improved duplicate result filtering.",
     "Improved URL validation and normalization.",
@@ -96,20 +96,35 @@ def run_flask():
 # SEARCH CONFIGURATION
 # =========================
 
-# DDGS supports comma-separated backend names.
-# The automatic backend is used as a fallback.
+# IMPORTANT:
+# Search engines are called individually.
+# This avoids failures caused by passing a long
+# comma-separated backend list to DDGS.
 
-RUSSIAN_BACKENDS = (
-    "yandex,bing,brave,google,duckduckgo,mojeek,yahoo"
-)
+RUSSIAN_BACKENDS = [
+    "yandex",
+    "bing",
+    "brave",
+    "google",
+    "duckduckgo",
+    "mojeek",
+    "yahoo",
+]
 
-ENGLISH_BACKENDS = (
-    "bing,brave,google,duckduckgo,mojeek,yahoo"
-)
+ENGLISH_BACKENDS = [
+    "bing",
+    "brave",
+    "google",
+    "duckduckgo",
+    "mojeek",
+    "yahoo",
+]
 
-FALLBACK_BACKENDS = "auto"
+FALLBACK_BACKENDS = [
+    "auto",
+]
 
-SEARCH_TIMEOUT = 15
+SEARCH_TIMEOUT = 10
 MAX_QUERY_LENGTH = 400
 MAX_RESULTS = 7
 
@@ -258,19 +273,19 @@ def contains_keyword(text, keyword):
 def detect_language(query):
     text = str(query or "")
 
-    russian = len(re.findall(r"[а-яё]", text, re.IGNORECASE))
-    english = len(re.findall(r"[a-z]", text, re.IGNORECASE))
+    russian = len(
+        re.findall(r"[а-яё]", text, re.IGNORECASE)
+    )
+
+    english = len(
+        re.findall(r"[a-z]", text, re.IGNORECASE)
+    )
 
     if russian == 0 and english == 0:
         return "unknown"
 
-    if russian > english:
-        return "ru"
-
-    if english > russian:
-        return "en"
-
-    if russian:
+    # Russian wins when Cyrillic is present in a mixed query.
+    if russian >= english and russian > 0:
         return "ru"
 
     return "en"
@@ -293,7 +308,13 @@ def get_search_backends(language):
     if language == "en":
         return ENGLISH_BACKENDS
 
-    return "yandex,bing,brave,google,duckduckgo"
+    return [
+        "yandex",
+        "bing",
+        "brave",
+        "google",
+        "duckduckgo",
+    ]
 
 
 # =========================
@@ -395,6 +416,16 @@ def understand_query(query):
             r"^(?:who is|who are|who was|who were)\s+",
             "person",
             "biography",
+        ),
+        (
+            r"^(?:кто создал|кто основал|кто разработал)\s+",
+            "creator",
+            "создатель",
+        ),
+        (
+            r"^(?:who created|who founded|who developed)\s+",
+            "creator",
+            "creator",
         ),
         (
             r"^(?:что такое|что значит|что означает|значение слова)\s+",
@@ -519,6 +550,7 @@ def improve_query(query):
         "сколько лет": "возраст",
         "кто создал": "создатель",
         "кто основал": "основатель",
+        "кто разработал": "разработчик",
         "где можно посмотреть": "смотреть",
         "где можно скачать": "скачать",
         "как называется": "название",
@@ -563,7 +595,7 @@ def build_smart_queries(query, detected=None):
 
     for candidate in candidates:
         candidate = normalize_query(candidate)
-        key = candidate.casefold()
+        key = normalize_text(candidate)
 
         if candidate and key not in seen:
             queries.append(candidate)
@@ -700,15 +732,22 @@ def search_once(
 
     preferred_backends = get_search_backends(language)
 
-    backend_attempts = [
-        preferred_backends,
-        FALLBACK_BACKENDS,
-    ]
+    # Try individual engines instead of sending
+    # a comma-separated list to DDGS.
+
+    backend_attempts = (
+        preferred_backends + FALLBACK_BACKENDS
+    )
+
+    collected = []
+    seen_urls = set()
+
+    successful_engines = 0
 
     for backend in backend_attempts:
         try:
             logger.info(
-                "Search backend | backend=%s | region=%s | query=%s",
+                "Search attempt | backend=%s | region=%s | query=%s",
                 backend,
                 region,
                 query,
@@ -724,23 +763,56 @@ def search_once(
 
                 results = list(results or [])
 
-                if results:
-                    logger.info(
-                        "Search successful | backend=%s | results=%s",
-                        backend,
-                        len(results),
-                    )
-                    return results
+            if not results:
+                logger.info(
+                    "No results | backend=%s | region=%s",
+                    backend,
+                    region,
+                )
+                continue
+
+            successful_engines += 1
+
+            for item in results:
+                item = dict(item)
+
+                url = normalize_result_url(
+                    item.get("href", "")
+                )
+
+                if not url or url in seen_urls:
+                    continue
+
+                item["href"] = url
+
+                seen_urls.add(url)
+                collected.append(item)
+
+            logger.info(
+                "Search engine returned results | backend=%s | count=%s",
+                backend,
+                len(results),
+            )
+
+            # One successful source is enough for a full result set.
+            # If it returned only a few results, try another source.
+            if len(collected) >= max_results:
+                break
+
+            if successful_engines >= 2 and collected:
+                break
 
         except Exception as error:
             logger.warning(
-                "Search backend failed | backend=%s | region=%s | error=%s",
+                "Search engine failed | backend=%s | region=%s | error=%s",
                 backend,
                 region,
                 error,
             )
 
-    return []
+            continue
+
+    return collected[:max_results * 2]
 
 
 # =========================
@@ -767,6 +839,7 @@ def relevance_score(item, query, topic=""):
     for word in query_words:
         if word in title_words:
             score += 5
+
         elif any(
             word in token or token in word
             for token in title_words
@@ -840,8 +913,9 @@ def perform_web_search(query, detected=None, max_results=MAX_RESULTS):
     collected = []
     seen_urls = set()
 
-    # Search every query variant.
-    # Preserve the original wording as the first query.
+    # Original query is always searched first.
+    # Russian queries remain Russian.
+    # No automatic translation is performed.
 
     for search_query in queries:
         for region in regions:
@@ -880,10 +954,10 @@ def perform_web_search(query, detected=None, max_results=MAX_RESULTS):
                 seen_urls.add(url)
                 collected.append(item)
 
-            if len(collected) >= max_results * 3:
+            if len(collected) >= max_results * 2:
                 break
 
-        if len(collected) >= max_results * 3:
+        if len(collected) >= max_results * 2:
             break
 
     if not collected:
@@ -989,6 +1063,7 @@ async def execute_search(update, query):
         intent_names = {
             "general": "General search",
             "person": "Person",
+            "creator": "Creator",
             "definition": "Definition",
             "how": "How it works",
             "why": "Explanation",
@@ -1065,6 +1140,11 @@ async def execute_search(update, query):
             "━━━━━━━━━━━━━━━━━━\n"
             f"<i>Web Search · Telegram Search {VERSION}</i>"
         )
+
+        # Telegram message limit protection.
+        if len(response) > 3900:
+            response = response[:3850]
+            response += "\n\n<i>Telegram Search</i>"
 
         await status.edit_text(
             response,
