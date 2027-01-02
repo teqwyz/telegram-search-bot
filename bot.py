@@ -50,7 +50,6 @@ VERSION = "v7"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
-    "Полностью удалена команда /settings.",
     "Исправлено меню команд Telegram.",
     "Активирована команда /search.",
     "Улучшен интеллектуальный поиск.",
@@ -344,13 +343,18 @@ def normalize_result_url(url):
 # ПОИСК В ИНТЕРНЕТЕ
 # =========================
 
-def search_once(query, region="wt-wt", max_results=7):
-    with DDGS(timeout=20) as search:
+def search_once(
+    query,
+    region="ru-ru",
+    max_results=7,
+):
+    with DDGS(timeout=25) as search:
         results = search.text(
             query,
             region=region,
             safesearch="moderate",
             max_results=max_results,
+            backend="auto",
         )
 
         return list(results or [])
@@ -366,72 +370,56 @@ def perform_web_search(query, detected, max_results=7):
     seen_urls = set()
     errors = []
 
+    # Сначала ищем для русскоязычного региона,
+    # затем повторяем запрос для международного.
+    regions = ("ru-ru", "us-en")
+
     for search_query in queries:
-        try:
-            results = search_once(
-                search_query,
-                max_results=max_results,
-            )
-
-            for item in results:
-                item = dict(item)
-
-                url = normalize_result_url(
-                    item.get("href", "")
+        for region in regions:
+            try:
+                results = search_once(
+                    search_query,
+                    region=region,
+                    max_results=max_results,
                 )
 
-                if not url or url in seen_urls:
-                    continue
+                for item in results:
+                    item = dict(item)
 
-                item["href"] = url
-                seen_urls.add(url)
-                collected.append(item)
+                    url = normalize_result_url(
+                        item.get("href", "")
+                    )
 
-            if len(collected) >= max_results:
-                break
+                    if not url or url in seen_urls:
+                        continue
 
-        except Exception as error:
-            logger.warning(
-                "Ошибка поиска '%s': %s",
-                search_query,
-                error,
-            )
-            errors.append(error)
+                    item["href"] = url
+                    seen_urls.add(url)
+                    collected.append(item)
 
-    if not collected:
-        try:
-            results = search_once(
-                query,
-                region="us-en",
-                max_results=max_results,
-            )
+                if len(collected) >= max_results:
+                    break
 
-            for item in results:
-                item = dict(item)
-
-                url = normalize_result_url(
-                    item.get("href", "")
+            except Exception as error:
+                logger.exception(
+                    "Ошибка поиска. Запрос: %s | Регион: %s",
+                    search_query,
+                    region,
                 )
+                errors.append(error)
 
-                if not url or url in seen_urls:
-                    continue
+        if len(collected) >= max_results:
+            break
 
-                item["href"] = url
-                seen_urls.add(url)
-                collected.append(item)
+    if collected:
+        return collected[:max_results]
 
-        except Exception as error:
-            logger.exception(
-                "Повторный поиск не удался"
-            )
-            errors.append(error)
-
-    if not collected and errors:
+    if errors:
         raise RuntimeError(
             "Все попытки поиска завершились ошибкой."
         ) from errors[-1]
 
-    return collected[:max_results]
+    return []
 
 
 # =========================
