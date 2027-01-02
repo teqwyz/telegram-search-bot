@@ -1,13 +1,16 @@
+
 import os
 import re
 import html
 import asyncio
 import logging
 import threading
+
 from urllib.parse import urlparse
 from ddgs import DDGS
 
 from flask import Flask
+
 from telegram import (
     Update,
     BotCommand,
@@ -18,6 +21,7 @@ from telegram import (
 )
 
 from telegram.constants import ParseMode
+
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -28,18 +32,26 @@ from telegram.ext import (
 
 
 # =========================
-# SETTINGS
+# НАСТРОЙКИ
 # =========================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = os.getenv("ADMIN_ID", "").strip()
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v2.2"
+VERSION = "v2.4"
+ADMIN_USERNAME = "teqwyz_2027"
+
+logging.basicConfig(
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    level=logging.INFO,
+)
+
+logger = logging.getLogger(__name__)
 
 
 # =========================
-# FLASK SERVER
+# ВЕБ-СЕРВЕР
 # =========================
 
 app = Flask(__name__)
@@ -47,19 +59,23 @@ app = Flask(__name__)
 
 @app.route("/")
 def home():
-    return f"Telegram Search Bot {2} is online"
+    return f"Telegram Search Bot {VERSION} работает."
 
 
 def run_flask():
-    app.run(host="0.0.0.0", port=PORT)
+    app.run(
+        host="0.0.0.0",
+        port=PORT,
+        use_reloader=False,
+    )
 
 
 # =========================
-# SEARCH CATEGORIES
+# КАТЕГОРИИ ПОИСКА
 # =========================
 
 CATEGORIES = {
-    "🎵 Музыка": [
+    "Музыка": [
         "песня", "песни", "трек", "треклист", "музыка",
         "альбом", "слушать", "исполнитель", "группа",
         "дискография", "текст песни", "lyrics", "song",
@@ -67,21 +83,21 @@ CATEGORIES = {
         "яндекс музыка", "apple music", "soundcloud", "mp3",
     ],
 
-    "🎬 Видео": [
+    "Видео": [
         "видео", "ютуб", "youtube", "фильм", "фильмы",
         "кино", "сериал", "серия", "трейлер", "смотреть",
         "видеоклип", "video", "movie", "movies", "series",
         "trailer", "vk видео", "rutube",
     ],
 
-    "🛒 Товары": [
+    "Товары": [
         "купить", "цена", "стоимость", "заказать",
         "товар", "магазин", "сколько стоит", "где купить",
         "сравнить цены", "отзывы", "ozon",
         "wildberries", "wb", "marketplace", "куплю",
     ],
 
-    "📚 Знания": [
+    "Знания": [
         "кто такой", "кто такая", "кто такие",
         "что такое", "биография", "определение",
         "значение слова", "энциклопедия", "почему",
@@ -90,7 +106,7 @@ CATEGORIES = {
         "what is", "who is",
     ],
 
-    "🗺 Карты": [
+    "Карты": [
         "где находится", "адрес", "рядом",
         "как добраться", "карта", "маршрут",
         "местоположение", "построить маршрут",
@@ -98,7 +114,7 @@ CATEGORIES = {
         "google maps", "яндекс карты",
     ],
 
-    "📰 Новости": [
+    "Новости": [
         "новости", "события", "сейчас", "сегодня",
         "последние события", "что произошло",
         "последние новости", "свежие новости",
@@ -109,7 +125,7 @@ CATEGORIES = {
 
 
 # =========================
-# KEYWORD DETECTION
+# ОПРЕДЕЛЕНИЕ КАТЕГОРИИ
 # =========================
 
 def contains_keyword(text, keyword):
@@ -120,6 +136,7 @@ def contains_keyword(text, keyword):
         return keyword in text
 
     pattern = rf"(?<!\w){re.escape(keyword)}(?!\w)"
+
     return bool(re.search(pattern, text))
 
 
@@ -132,10 +149,7 @@ def smart_detect(query):
 
         for keyword in keywords:
             if contains_keyword(query, keyword):
-                if " " in keyword:
-                    score += 2
-                else:
-                    score += 1
+                score += 2 if " " in keyword else 1
 
         if score > 0:
             scores[category] = score
@@ -148,11 +162,7 @@ def smart_detect(query):
 
 
 # =========================
-# SEARCH LINKS
-# =========================
-
-# =========================
-# REAL WEB SEARCH
+# ПОИСК В ИНТЕРНЕТЕ
 # =========================
 
 def perform_web_search(query):
@@ -168,79 +178,106 @@ def perform_web_search(query):
 
 
 # =========================
-# COMMANDS
+# КОМАНДА /START
 # =========================
 
-async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def start_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     await update.message.reply_text(
         f"""Telegram Search Bot {VERSION}
 
-Информация. Без шума.
+Информация. Без лишнего шума.
 
-Отправьте поисковый запрос.
+Отправьте запрос — система найдёт подходящие материалы в интернете.
 
-Система определит его категорию и предложит подходящие поисковые ресурсы.
+Пять результатов.
+Прямые ссылки.
+Краткие описания.
 
-Музыка. Технология. Новости. Знания.
-
-Никаких кнопок. Никаких отвлекающих факторов.
 Просто ищите."""
     )
 
 
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# =========================
+# КОМАНДА /HELP
+# =========================
+
+async def help_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     await update.message.reply_text(
         f"""Telegram Search Bot {VERSION}
 
-КАК ЭТО РАБОТАЕТ
+ВОЗМОЖНОСТИ
 
-01 — Отправьте запрос.
-02 — Система определит категорию.
-03 — Получите ссылки на поисковые ресурсы.
+Поиск информации в интернете.
+Определение категории запроса.
+Пять результатов с описаниями и ссылками.
 
 КОМАНДЫ
 
 /start — Запуск
 /help — Помощь
 /about — О проекте
-/admin — Администрирование
 
-Простота в основе."""
+Отправьте сообщение, чтобы начать поиск."""
     )
 
 
-async def about_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# =========================
+# КОМАНДА /ABOUT
+# =========================
+
+async def about_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     await update.message.reply_text(
-        f"""Telegram Search Bot {VERSION}
+        f"""TELEGRAM SEARCH BOT {VERSION}
 
-ОБО МНЕ
+О ПРОЕКТЕ
 
-Поиск должен быть быстрым.
+Информация должна быть доступной.
+Поиск — быстрым.
 Интерфейс — простым.
-Лишние функции — необязательными.
 
-Telegram Search Bot объединяет тематические поисковые ресурсы в одном инструменте.
+Проект объединяет поиск информации в интернете с удобным интерфейсом Telegram.
 
-Разработано для простоты.
+Без лишних функций.
+Без лишнего шума.
 
-Без лишнего шума. Просто ищите."""
+Только поиск."""
     )
 
 
-async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# =========================
+# ПАНЕЛЬ АДМИНИСТРАТОРА
+# =========================
+
+async def admin_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     if not update.message:
         return
 
     user = update.effective_user
 
-    if not user or (user.username or "").lower() != "teqwyz_2027":
-        await update.message.reply_text("Access denied.")
+    if (
+        not user
+        or (user.username or "").lower() != ADMIN_USERNAME
+    ):
+        await update.message.reply_text(
+            "Доступ запрещён."
+        )
         return
 
-    # Добавляем /admin только в персональное меню администратора
     await context.bot.set_my_commands(
         [
-            BotCommand("start", "Запустить бота"),
+            BotCommand("start", "Запуск"),
             BotCommand("help", "Помощь"),
             BotCommand("about", "О проекте"),
             BotCommand("admin", "Панель администратора"),
@@ -250,23 +287,25 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text(
         f"""TELEGRAM SEARCH BOT
-ADMINISTRATION
+ПАНЕЛЬ АДМИНИСТРАТОРА
 
-Version: {VERSION}
-Status: Online
-Search engine: Active
-Categories: {len(CATEGORIES)}
+Версия: {VERSION}
+Состояние: Работает
+Поисковая система: Активна
+Категорий: {len(CATEGORIES)}
 
-System operational."""
+Все системы работают штатно."""
     )
-    
 
 
 # =========================
-# SEARCH HANDLER
+# ОБРАБОТЧИК ПОИСКА
 # =========================
 
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def handle_message(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     if not update.message or not update.message.text:
         return
 
@@ -276,7 +315,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if len(query) > 400:
-        await update.message.reply_text("Запрос слишком длинный.")
+        await update.message.reply_text(
+            "Запрос слишком длинный. Максимум — 400 символов."
+        )
         return
 
     status = await update.message.reply_text(
@@ -286,17 +327,23 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         results = await asyncio.to_thread(
             perform_web_search,
-            query
+            query,
         )
 
         if not results:
             await status.edit_text(
-                "Ничего не найдено.\n\nПопробуйте изменить запрос."
+                "По запросу ничего не найдено.\n\n"
+                "Попробуйте изменить формулировку."
             )
             return
 
         detected = smart_detect(query)
-        category = " · ".join(detected) if detected else "Общий поиск"
+
+        category = (
+            " · ".join(detected)
+            if detected
+            else "Общий поиск"
+        )
 
         response = (
             "𝗧𝗘𝗟𝗘𝗚𝗥𝗔𝗠 𝗦𝗘𝗔𝗥𝗖𝗛\n"
@@ -304,28 +351,40 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"<b>Запрос</b>\n{html.escape(query)}\n\n"
             f"<b>Категория</b>\n{html.escape(category)}\n\n"
             "━━━━━━━━━━━━━━━━━━\n"
-            "<b>РЕЗУЛЬТАТЫ ПОИСКА</b>\n\n"
+            "<b>РЕЗУЛЬТАТЫ</b>\n\n"
         )
 
         count = 0
 
         for item in results[:5]:
-            title = html.escape(item.get("title") or "Без названия")
+            title = html.escape(
+                item.get("title") or "Без названия"
+            )
+
             description = html.escape(
                 item.get("body") or "Описание отсутствует."
             )
+
             url = item.get("href", "")
 
-            if not url.startswith(("https://", "http://")):
+            parsed_url = urlparse(url)
+
+            if (
+                parsed_url.scheme not in ("http", "https")
+                or not parsed_url.netloc
+            ):
                 continue
 
             count += 1
 
             safe_url = html.escape(url, quote=True)
-            domain = html.escape(urlparse(url).netloc)
+            domain = html.escape(parsed_url.netloc)
 
-            if len(description) > 300:
-                description = description[:297] + "..."
+            if len(title) > 150:
+                title = title[:147] + "..."
+
+            if len(description) > 260:
+                description = description[:257] + "..."
 
             response += (
                 f"<b>{count:02d} / "
@@ -342,11 +401,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         response += (
             "━━━━━━━━━━━━━━━━━━\n"
-            f"<i>Поиск: DuckDuckGo · {VERSION}</i>"
+            f"<i>Поисковая система: DuckDuckGo · {VERSION}</i>"
         )
-
-        if len(response) > 4000:
-            response = response[:3900] + "\n\n<i>Результаты сокращены.</i>"
 
         await status.edit_text(
             response,
@@ -355,21 +411,19 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
     except Exception:
-        logging.exception("Search error")
+        logger.exception("Ошибка поиска")
 
         await status.edit_text(
-            "Поиск временно недоступен.\nПопробуйте позже."
+            "Поиск временно недоступен.\n\n"
+            "Попробуйте повторить запрос позже."
         )
 
 
-
-
 # =========================
-# BOT COMMANDS MENU
+# МЕНЮ КОМАНД
 # =========================
 
 async def set_bot_commands(application: Application):
-    # Удаляем старые команды из разных областей
     await application.bot.delete_my_commands(
         scope=BotCommandScopeDefault()
     )
@@ -382,10 +436,9 @@ async def set_bot_commands(application: Application):
         scope=BotCommandScopeAllGroupChats()
     )
 
-    # Оставляем обычным пользователям только три команды
     await application.bot.set_my_commands(
         [
-            BotCommand("start", "Запустить бота"),
+            BotCommand("start", "Запуск"),
             BotCommand("help", "Помощь"),
             BotCommand("about", "О проекте"),
         ],
@@ -394,13 +447,14 @@ async def set_bot_commands(application: Application):
 
 
 # =========================
-# MAIN
+# ЗАПУСК
 # =========================
 
 def main():
     if not BOT_TOKEN:
         raise RuntimeError(
-            "BOT_TOKEN не найден. Добавь токен в переменные окружения."
+            "Токен бота не найден. "
+            "Добавьте BOT_TOKEN в переменные окружения."
         )
 
     threading.Thread(
@@ -438,7 +492,9 @@ def main():
         )
     )
 
-    print(f"Telegram Search Bot {VERSION} STARTED")
+    print(
+        f"Telegram Search Bot {VERSION} запущен."
+    )
 
     application.run_polling()
 
