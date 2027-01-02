@@ -331,18 +331,24 @@ def normalize_result_url(url):
 # МНОГОДВИЖКОВЫЙ ПОИСК
 # =========================
 
-SEARCH_BACKENDS = [
-    "bing,brave,google,yandex",
-    "yahoo,mojeek,startpage,duckduckgo",
-]
+
+# =========================
+# РЕЗЕРВНЫЕ ПОИСКОВЫЕ ДВИЖКИ
+# =========================
+
+SEARCH_BACKENDS = (
+    "bing",
+    "brave",
+    "google",
+    "yandex",
+    "mojeek",
+    "startpage",
+    "yahoo",
+)
 
 
-def search_once(
-    query,
-    backend,
-    max_results=7,
-):
-    with DDGS(timeout=10) as search:
+def search_once(query, backend, max_results=7):
+    with DDGS(timeout=8) as search:
         results = search.text(
             query,
             region="wt-wt",
@@ -387,14 +393,10 @@ def perform_web_search(query, detected, max_results=7):
     if not query:
         return []
 
-    errors = []
-
-    for index, backend in enumerate(SEARCH_BACKENDS, start=1):
+    for backend in SEARCH_BACKENDS:
         try:
             logger.info(
-                "Поисковый этап %s/%s: %s",
-                index,
-                len(SEARCH_BACKENDS),
+                "Пробую поисковый источник: %s",
                 backend,
             )
 
@@ -411,9 +413,9 @@ def perform_web_search(query, detected, max_results=7):
 
             if collected:
                 logger.info(
-                    "Получено результатов: %s. Источники: %s",
-                    len(collected),
+                    "Поиск успешен: %s, результатов: %s",
                     backend,
+                    len(collected),
                 )
 
                 return collected
@@ -424,21 +426,20 @@ def perform_web_search(query, detected, max_results=7):
             )
 
         except Exception as error:
-            errors.append(str(error))
-
             logger.warning(
-                "Ошибка поискового источника %s: %s",
+                "Источник %s недоступен: %s",
                 backend,
                 error,
             )
 
-    if errors:
-        logger.error(
-            "Все поисковые источники завершились ошибкой: %s",
-            " | ".join(errors[-4:]),
-        )
+            continue
+
+    logger.error(
+        "Все поисковые движки недоступны."
+    )
 
     return []
+
 
 
 # =========================
