@@ -182,6 +182,7 @@ def perform_web_search(query):
 # =========================
 
 
+
 async def start_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -200,19 +201,22 @@ async def start_command(
         await update.message.reply_photo(
             photo=photo,
             caption=(
-    "Простота — высшая форма совершенства.\n\n"
-    "Ничего лишнего. Только свобода, ясность "
-    "и пространство для собственных мыслей."
-)
+                "Простота — высшая форма совершенства.\n\n"
+                "Ничего лишнего. Только свобода, ясность "
+                "и пространство для собственных мыслей."
+            )
+        )
 
     with open("wallpaper_search.JPG", "rb") as photo:
         await update.message.reply_photo(
             photo=photo,
             caption=(
-    "Информация должна быть свободной.\n\n"
-    "Ищите без границ. Думайте самостоятельно. "
-    "Выбирайте сами."
-)
+                "Информация должна быть свободной.\n\n"
+                "Ищите без границ. Думайте самостоятельно. "
+                "Выбирайте сами."
+            )
+        )
+
 
 
 
