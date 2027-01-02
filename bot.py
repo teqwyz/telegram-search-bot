@@ -1,3 +1,4 @@
+
 import os
 import re
 import html
@@ -43,16 +44,16 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v3"
+VERSION = "v4"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
-    "Исправлено меню команд Telegram.",
-    "Активирована команда /search.",
-    "Улучшен интеллектуальный поиск.",
-    "Сохранены категории поиска.",
-    "Сохранена обработка ссылок Wikipedia.",
-    "Добавлена повторная попытка поиска.",
+    "Добавлена многодвижковая поисковая система.",
+    "Добавлены резервные поисковые источники.",
+    "Улучшена обработка ошибок поиска.",
+    "Сохранено интеллектуальное определение категорий.",
+    "Улучшена обработка поисковых ссылок.",
+    "Сохранены команды Telegram.",
 ]
 
 
@@ -327,72 +328,115 @@ def normalize_result_url(url):
 
 
 # =========================
-# ПОИСК В ИНТЕРНЕТЕ
+# МНОГОДВИЖКОВЫЙ ПОИСК
 # =========================
 
-def search_once(query, region="wt-wt", max_results=7):
-    with DDGS(timeout=40) as search:
+SEARCH_BACKENDS = [
+    "bing,brave,google,yandex",
+    "yahoo,mojeek,startpage,duckduckgo",
+]
+
+
+def search_once(
+    query,
+    backend,
+    max_results=7,
+):
+    with DDGS(timeout=10) as search:
         results = search.text(
             query,
-            region=region,
+            region="wt-wt",
             safesearch="moderate",
             max_results=max_results,
+            backend=backend,
         )
 
         return list(results or [])
 
 
+def clean_search_results(results, max_results):
+    collected = []
+    seen_urls = set()
+
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+
+        url = normalize_result_url(
+            item.get("href") or item.get("url") or ""
+        )
+
+        if not url or url in seen_urls:
+            continue
+
+        item = dict(item)
+        item["href"] = url
+
+        seen_urls.add(url)
+        collected.append(item)
+
+        if len(collected) >= max_results:
+            break
+
+    return collected
+
+
 def perform_web_search(query, detected, max_results=7):
     query = normalize_query(query)
 
-    regions = ("wt-wt", "us-en")
-    last_error = None
+    if not query:
+        return []
 
-    for attempt in range(3):
-        for region in regions:
-            try:
-                results = search_once(
-                    query,
-                    region=region,
-                    max_results=max_results,
+    errors = []
+
+    for index, backend in enumerate(SEARCH_BACKENDS, start=1):
+        try:
+            logger.info(
+                "Поисковый этап %s/%s: %s",
+                index,
+                len(SEARCH_BACKENDS),
+                backend,
+            )
+
+            results = search_once(
+                query,
+                backend,
+                max_results,
+            )
+
+            collected = clean_search_results(
+                results,
+                max_results,
+            )
+
+            if collected:
+                logger.info(
+                    "Получено результатов: %s. Источники: %s",
+                    len(collected),
+                    backend,
                 )
 
-                collected = []
-                seen_urls = set()
+                return collected
 
-                for item in results:
-                    item = dict(item)
+            logger.warning(
+                "Источник %s не вернул результатов.",
+                backend,
+            )
 
-                    url = normalize_result_url(
-                        item.get("href", "")
-                    )
+        except Exception as error:
+            errors.append(str(error))
 
-                    if not url or url in seen_urls:
-                        continue
+            logger.warning(
+                "Ошибка поискового источника %s: %s",
+                backend,
+                error,
+            )
 
-                    item["href"] = url
-                    seen_urls.add(url)
-                    collected.append(item)
-
-                if collected:
-                    return collected[:max_results]
-
-            except Exception as error:
-                last_error = error
-
-                logger.warning(
-                    "Попытка %s/3, регион %s: %s",
-                    attempt + 1,
-                    region,
-                    error,
-                )
-
-        if attempt < 2:
-            import time
-            time.sleep(2)
-
-    if last_error:
-        raise last_error
+    if errors:
+        logger.error(
+            "Все поисковые источники завершились ошибкой: %s",
+            " | ".join(errors[-4:]),
+        )
 
     return []
 
@@ -448,8 +492,9 @@ async def execute_search(update, query):
 
         if not results:
             await status.edit_text(
-                "По запросу ничего не найдено.\n\n"
-                "Попробуйте изменить формулировку."
+                "Поиск не вернул результатов.\n\n"
+                "Возможно, поисковые источники временно недоступны. "
+                "Попробуйте повторить запрос позже."
             )
             return
 
@@ -515,7 +560,7 @@ async def execute_search(update, query):
 
         response += (
             "━━━━━━━━━━━━━━━━━━\n"
-            f"<i>DuckDuckGo · Telegram Search {VERSION}</i>"
+            f"<i>Multi-Engine Search · Telegram Search {VERSION}</i>"
         )
 
         await status.edit_text(
@@ -626,6 +671,8 @@ async def help_command(
 Интеллектуальный поиск.
 Автоматическое определение категории.
 До семи результатов.
+Несколько поисковых систем.
+Резервные поисковые источники.
 Обработка ссылок Wikipedia.
 
 КОМАНДЫ
@@ -748,12 +795,12 @@ async def admin_command(
 ВЕРСИЯ: {VERSION}
 
 СОСТОЯНИЕ: РАБОТАЕТ
-ПОИСКОВАЯ СИСТЕМА: АКТИВНА
+ПОИСКОВАЯ СИСТЕМА: MULTI-ENGINE
 КАТЕГОРИЙ: {len(CATEGORIES)}
 
 АДМИНИСТРАТОР: ПОДТВЕРЖДЁН
 
-Все системы работают штатно."""
+Используется несколько поисковых источников."""
     )
 
 
