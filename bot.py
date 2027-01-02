@@ -351,7 +351,7 @@ def search_once(query, backend, max_results=7):
     with DDGS(timeout=8) as search:
         results = search.text(
             query,
-            region="wt-wt",
+            region="ru-ru",
             safesearch="moderate",
             max_results=max_results,
             backend=backend,
