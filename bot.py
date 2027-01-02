@@ -23,6 +23,7 @@ from telegram import (
 )
 
 from telegram.constants import ParseMode
+from telegram.error import BadRequest
 
 from telegram.ext import (
     Application,
@@ -373,7 +374,7 @@ def perform_web_search(query, detected, settings):
 
         except Exception as error:
             logger.exception(
-                "Повто5ная попытка поиска не удалась"
+                "Повторная попытка поиска не удалась"
             )
 
             errors.append(error)
@@ -482,7 +483,7 @@ async def settings_command(
 
 
 # =========================
-# ОБРАБОТЧИК НАСТРОЕК
+# ИСПРАВЛЕННЫЙ ОБРАБОТЧИК НАСТРОЕК
 # =========================
 
 async def settings_callback(
@@ -494,76 +495,86 @@ async def settings_callback(
     if not query or not query.from_user:
         return
 
-    user_id = query.from_user.id
     data = query.data or ""
 
     if not data.startswith("settings:"):
         return
 
-    settings = get_user_settings(user_id)
+    user_id = query.from_user.id
 
-    if data == "settings:close":
+    try:
+        settings = get_user_settings(user_id)
+
+        if data == "settings:close":
+            await query.answer()
+            await query.edit_message_text(
+                "Настройки закрыты."
+            )
+            return
+
+        if data.startswith("settings:count:"):
+            try:
+                count = int(data.split(":")[2])
+            except (ValueError, IndexError):
+                await query.answer(
+                    "Некорректное значение.",
+                    show_alert=True,
+                )
+                return
+
+            if count not in (3, 5, 10):
+                await query.answer(
+                    "Недопустимое количество.",
+                    show_alert=True,
+                )
+                return
+
+            settings["result_count"] = count
+
+        elif data == "settings:smart":
+            settings["smart_search"] = not settings["smart_search"]
+
+        elif data == "settings:reset":
+            reset_user_settings(user_id)
+
+        else:
+            await query.answer()
+            return
+
         await query.answer()
-        await query.edit_message_text(
-            "Настройки закрыты."
-        )
-        return
 
-    if data.startswith("settings:count:"):
-        try:
-            count = int(data.split(":")[2])
-        except (ValueError, IndexError):
-            await query.answer("Некорректное значение.")
-            return
-
-        if count not in (3, 5, 10):
-            await query.answer("Недопустимое количество.")
-            return
-
-        settings["result_count"] = count
-
-        save_user_settings(
-            user_id,
-            settings["result_count"],
-            settings["smart_search"],
-        )
-
-        await query.answer(
-            f"Количество результатов: {count}"
-        )
-
-    elif data == "settings:smart":
-        settings["smart_search"] = not settings["smart_search"]
-
-        save_user_settings(
-            user_id,
-            settings["result_count"],
-            settings["smart_search"],
-        )
-
-        await query.answer(
-            "Настройки умного поиска обновлены."
-        )
-
-    elif data == "settings:reset":
-        reset_user_settings(user_id)
+        if data != "settings:reset":
+            save_user_settings(
+                user_id,
+                settings["result_count"],
+                settings["smart_search"],
+            )
 
         settings = get_user_settings(user_id)
 
-        await query.answer(
-            "Настройки восстановлены."
+        try:
+            await query.edit_message_text(
+                settings_text(settings),
+                reply_markup=settings_keyboard(settings),
+            )
+
+        except BadRequest as error:
+            if "Message is not modified" not in str(error):
+                raise
+
+    except Exception:
+        logger.exception(
+            "Ошибка обработки кнопки настроек"
         )
 
-    else:
-        await query.answer()
-        return
-
-    settings = get_user_settings(user_id)
-
-    await query.edit_message_text(
-        settings_text(settings),
-        reply_markup=settings_keyboard(settings),
-    )
+        try:
+            await query.message.reply_text(
+                "Не удалось изменить настройки. Попробуйте ещё раз."
+            )
+        except Exception:
+            logger.exception(
+                "Не удалось отправить сообщение об ошибке"
+            )
 
 
 # =========================
