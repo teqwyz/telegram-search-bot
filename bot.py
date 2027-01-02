@@ -52,11 +52,10 @@ VERSION = "v3.1.0"
 RELEASE_DATE = "January 2, 2027"
 
 CHANGELOG = [
-    "Improved Russian-language search relevance.",
+    "Fixed unavailable search backends.",
+    "Improved Russian-language search.",
     "Improved Russian word-form matching.",
-    "Rebuilt search result collection.",
     "Improved multi-engine search fallback.",
-    "Reduced irrelevant query expansions.",
     "Improved search result ranking.",
     "Improved duplicate result filtering.",
     "Preserved original Russian and English queries.",
@@ -95,23 +94,18 @@ def run_flask():
 # SEARCH CONFIGURATION
 # =========================
 
+# Only backends reported as available by the
+# installed DDGS version are used here.
 RUSSIAN_BACKENDS = [
-    "yandex",
-    "bing",
-    "brave",
-    "google",
-    "duckduckgo",
-    "mojeek",
     "yahoo",
+    "startpage",
+    "duckduckgo",
 ]
 
 ENGLISH_BACKENDS = [
-    "bing",
-    "brave",
-    "google",
-    "duckduckgo",
-    "mojeek",
     "yahoo",
+    "startpage",
+    "duckduckgo",
 ]
 
 SEARCH_TIMEOUT = 10
@@ -202,8 +196,8 @@ STOP_WORDS = {
     "скажи", "посмотреть", "узнать", "самый", "самая",
     "самое", "есть", "был", "была", "были", "быть",
     "ли", "же", "или", "а", "но", "мог", "могут",
-    "такой", "такая", "такие", "это", "этот",
-    "создал", "основал", "разработал",
+    "такой", "такая", "такие", "создал", "основал",
+    "разработал",
 
     "the", "a", "an", "and", "or", "of", "to",
     "in", "on", "is", "are", "was", "were",
@@ -300,10 +294,8 @@ def get_search_backends(language):
         return ENGLISH_BACKENDS
 
     return [
-        "yandex",
-        "bing",
-        "brave",
-        "google",
+        "yahoo",
+        "startpage",
         "duckduckgo",
     ]
 
@@ -465,7 +457,6 @@ def understand_query(query):
         r"подскажи\s+",
         r"скажи мне\s+",
         r"скажи\s+",
-
         r"please\s+",
         r"can you\s+",
         r"could you\s+",
@@ -526,11 +517,7 @@ def understand_query(query):
 # =========================
 
 def improve_query(query):
-    query = normalize_query(query)
-
-    # Do not rewrite natural-language questions.
-    # The original wording is often more accurate.
-    return query
+    return normalize_query(query)
 
 
 def build_smart_queries(query, detected=None):
@@ -539,21 +526,19 @@ def build_smart_queries(query, detected=None):
     original = understood["original"]
     topic = understood["topic"]
     intent = understood["intent"]
+    language = understood["language"]
 
     candidates = [original]
 
-    # Add a topic-only variant only when a clear
-    # question prefix was detected.
     if intent != "general" and topic:
         candidates.append(topic)
 
-    # Add a limited intent-specific variant.
     suffixes = {
-        "person": "биография" if understood["language"] == "ru" else "biography",
-        "creator": "создатель" if understood["language"] == "ru" else "creator",
-        "definition": "определение" if understood["language"] == "ru" else "definition",
-        "how": "принцип работы" if understood["language"] == "ru" else "how it works",
-        "news": "новости" if understood["language"] == "ru" else "news",
+        "person": "биография" if language == "ru" else "biography",
+        "creator": "создатель" if language == "ru" else "creator",
+        "definition": "определение" if language == "ru" else "definition",
+        "how": "принцип работы" if language == "ru" else "how it works",
+        "news": "новости" if language == "ru" else "news",
     }
 
     suffix = suffixes.get(intent)
@@ -695,29 +680,20 @@ def normalize_result_url(url):
 
 RUSSIAN_SUFFIXES = sorted(
     [
-        "иями", "ями", "ами", "иями",
+        "иями", "ями", "ами",
         "ого", "ему", "ому", "ими", "ыми",
         "аться", "яться", "иться",
         "авший", "явший", "ивший",
         "атель", "итель",
         "ение", "ание",
-        "иями", "ениях", "аниях",
-        "иями", "иями",
+        "ениях", "аниях",
         "овать", "евать",
         "ского", "цкого",
-        "иями", "ями",
-        "ами", "иях",
         "ать", "ять", "ить", "еть",
-        "ался", "алась", "ались",
-        "ался", "алось",
+        "ался", "алась", "ались", "алось",
         "али", "ала", "ало",
-        "ого", "его",
-        "ому", "ему",
-        "ыми", "ими",
-        "иях", "иях",
-        "ов", "ев",
-        "ей", "ам", "ям",
-        "ах", "ях",
+        "его", "ов", "ев", "ей",
+        "ам", "ям", "ах", "ях",
         "ы", "и", "а", "я",
         "у", "ю", "е", "о",
     ],
@@ -847,9 +823,8 @@ def search_once(
                 valid_count,
             )
 
-            # Collect from several engines before stopping.
             if (
-                successful_engines >= 3
+                successful_engines >= 2
                 and len(collected) >= max_results
             ):
                 break
@@ -862,9 +837,14 @@ def search_once(
                 error,
             )
 
-    # Use automatic fallback only if individual sources failed.
+    # Automatic fallback if individual backends return nothing.
     if not collected:
         try:
+            logger.info(
+                "Trying automatic search fallback | region=%s",
+                region,
+            )
+
             with DDGS(timeout=SEARCH_TIMEOUT) as search:
                 results = list(
                     search.text(
@@ -909,7 +889,6 @@ def relevance_score(item, query, topic=""):
     title_words = tokenize(title)
     body_words = tokenize(body)
 
-    # The topic is more important than question words.
     topic_words = list(dict.fromkeys(tokenize(topic)))
     query_words = list(dict.fromkeys(tokenize(query)))
 
@@ -960,7 +939,6 @@ def relevance_score(item, query, topic=""):
     elif normalized_topic and normalized_topic in normalized_full_text:
         score += 8
 
-    # Small bonus for exact original query.
     normalized_query = normalize_text(query)
 
     if normalized_query in normalized_title:
@@ -1014,9 +992,6 @@ def perform_web_search(query, detected=None, max_results=MAX_RESULTS):
     collected = []
     seen_urls = set()
 
-    # Search all prepared variants and regions.
-    # Do not stop after collecting a small number of results.
-
     for search_query in queries:
         for region in regions:
             logger.info(
@@ -1066,7 +1041,6 @@ def perform_web_search(query, detected=None, max_results=MAX_RESULTS):
     titles = []
 
     for item in collected:
-        # Avoid returning results with almost no topic match.
         if item.get("_score", 0) < 3:
             continue
 
