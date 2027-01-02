@@ -5,6 +5,7 @@ import html
 import asyncio
 import logging
 import threading
+import time
 
 from urllib.parse import urlparse
 from ddgs import DDGS
@@ -38,19 +39,23 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v3"
+VERSION = "v4"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
     "Добавлен интеллектуальный поиск.",
-    "Добавлено автоматическое определение категорий.",
-    "Добавлен альтернативный поиск при малом количестве результатов.",
-    "Добавлено удаление повторяющихся ссылок.",
-    "Обновлена система поиска.",
+    "Улучшено определение поисковых категорий.",
+    "Добавлено уточнение поисковых запросов.",
+    "Добавлены повторные попытки поиска.",
+    "Улучшена обработка ошибок.",
 ]
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s",
+)
+
 logger = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO)
 
 
 # =========================
@@ -128,40 +133,14 @@ CATEGORIES = {
 
 
 # =========================
-# ПОДСКАЗКИ ДЛЯ ПОИСКА
-# =========================
-
-SEARCH_HINTS = {
-    "Музыка": "музыка исполнитель альбом",
-    "Видео": "видео фильм трейлер",
-    "Товары": "характеристики сравнение отзывы",
-    "Знания": "объяснение информация",
-    "Карты": "карта адрес расположение",
-    "Новости": "последние новости события",
-}
-
-
-# =========================
-# НОРМАЛИЗАЦИЯ ЗАПРОСА
+# УМНОЕ ОПРЕДЕЛЕНИЕ КАТЕГОРИИ
 # =========================
 
 def normalize_query(query):
     query = query.strip()
     query = re.sub(r"\s+", " ", query)
-
-    query = (
-        query
-        .replace("“", '"')
-        .replace("”", '"')
-        .replace("’", "'")
-    )
-
     return query
 
-
-# =========================
-# ОПРЕДЕЛЕНИЕ КАТЕГОРИИ
-# =========================
 
 def contains_keyword(text, keyword):
     text = text.lower().strip()
@@ -175,7 +154,7 @@ def contains_keyword(text, keyword):
 
 
 def smart_detect(query):
-    query = query.lower()
+    query = normalize_query(query).lower()
     scores = {}
 
     for category, keywords in CATEGORIES.items():
@@ -196,84 +175,107 @@ def smart_detect(query):
 
 
 # =========================
+# УМНОЕ УТОЧНЕНИЕ ЗАПРОСА
+# =========================
+
+CATEGORY_HINTS = {
+    "Музыка": "музыка альбомы исполнители",
+    "Видео": "видео фильмы трейлеры",
+    "Товары": "цены характеристики отзывы",
+    "Знания": "подробная информация объяснение",
+    "Карты": "адрес расположение карта",
+    "Новости": "последние актуальные новости",
+}
+
+
+def build_smart_queries(query, detected):
+    queries = [normalize_query(query)]
+
+    if detected:
+        category = detected[0]
+        hint = CATEGORY_HINTS.get(category)
+
+        if hint:
+            enhanced = f"{query} {hint}"
+
+            if enhanced.lower() != query.lower():
+                queries.append(enhanced)
+
+    return queries
+
+
+# =========================
 # ПОИСК В ИНТЕРНЕТЕ
 # =========================
 
-def perform_web_search(query, max_results=8):
-    with DDGS(timeout=18) as search:
+def search_once(query, region="wt-wt"):
+    with DDGS(timeout=20) as search:
         results = search.text(
             query,
-            region="wt-wt",
+            region=region,
             safesearch="moderate",
-            max_results=max_results,
+            max_results=5,
         )
 
-        return list(results)
+        return list(results or [])
 
 
-# =========================
-# УДАЛЕНИЕ ПОВТОРНЫХ ССЫЛОК
-# =========================
+def perform_web_search(query, detected):
+    queries = build_smart_queries(query, detected)
 
-def remove_duplicates(results):
-    unique_results = []
+    collected = []
     seen_urls = set()
+    errors = []
 
-    for item in results:
-        url = item.get("href", "")
+    for search_query in queries:
+        try:
+            results = search_once(search_query)
 
-        if not url:
-            continue
+            for item in results:
+                url = item.get("href", "")
 
-        normalized_url = url.rstrip("/").lower()
+                if not url or url in seen_urls:
+                    continue
 
-        if normalized_url in seen_urls:
-            continue
+                seen_urls.add(url)
+                collected.append(item)
 
-        seen_urls.add(normalized_url)
-        unique_results.append(item)
+            if len(collected) >= 5:
+                break
 
-    return unique_results
+        except Exception as error:
+            logger.warning(
+                "Ошибка поиска по запросу '%s': %s",
+                search_query,
+                error,
+            )
+            errors.append(error)
 
+    if not collected:
+        try:
+            results = search_once(query, region="us-en")
 
-# =========================
-# УМНЫЙ ПОИСК
-# =========================
+            for item in results:
+                url = item.get("href", "")
 
-def smart_search(query):
-    query = normalize_query(query)
+                if not url or url in seen_urls:
+                    continue
 
-    detected = smart_detect(query)
+                seen_urls.add(url)
+                collected.append(item)
 
-    # Первый поиск — по исходному запросу.
-    results = perform_web_search(query)
+        except Exception as error:
+            logger.exception(
+                "Повторная попытка поиска не удалась"
+            )
+            errors.append(error)
 
-    results = remove_duplicates(results)
+    if not collected and errors:
+        raise RuntimeError(
+            "Все попытки поиска завершились ошибкой."
+        ) from errors[-1]
 
-    # Если результатов мало, пробуем уточнённый запрос.
-    if len(results) < 3 and detected:
-        main_category = detected[0]
-        hint = SEARCH_HINTS.get(main_category)
-
-        if hint:
-            alternative_query = f"{query} {hint}"
-
-            if alternative_query.lower() != query.lower():
-                try:
-                    alternative_results = perform_web_search(
-                        alternative_query,
-                        max_results=5,
-                    )
-
-                    results.extend(alternative_results)
-                    results = remove_duplicates(results)
-
-                except Exception:
-                    logger.exception(
-                        "Ошибка альтернативного поиска"
-                    )
-
-    return results[:5], detected
+    return collected[:5]
 
 
 # =========================
@@ -292,15 +294,13 @@ async def start_command(
 
 Информация без границ.
 
-Поиск информации в интернете.
-Интеллектуальное определение категорий.
-Автоматическое уточнение запросов.
+Интеллектуальный поиск в интернете.
+Автоматическое определение категорий.
+Прямые ссылки и краткие описания.
 
-Отправьте запрос.
+Отправьте поисковый запрос.
 
-Пять результатов.
-Прямые ссылки.
-Краткие описания."""
+Просто. Быстро. Свободно."""
     )
 
     for filename, caption in [
@@ -319,11 +319,9 @@ async def start_command(
                     photo=photo,
                     caption=caption,
                 )
+
         except FileNotFoundError:
-            logger.warning(
-                "Файл не найден: %s",
-                filename,
-            )
+            logger.warning("Файл не найден: %s", filename)
 
 
 # =========================
@@ -342,11 +340,10 @@ async def help_command(
 
 ВОЗМОЖНОСТИ
 
-Поиск информации в интернете.
+Интеллектуальный поиск.
 Автоматическое определение категории.
-Уточнение поисковых запросов.
-Удаление повторяющихся ссылок.
-Пять результатов с описаниями.
+Уточнение поискового запроса.
+До пяти результатов с описаниями и ссылками.
 
 КОМАНДЫ
 
@@ -355,9 +352,7 @@ async def help_command(
 /about — О проекте
 /updates — История обновлений
 
-Отправьте запрос, чтобы начать поиск.
-
-Просто. Быстро. Свободно."""
+Отправьте запрос, чтобы начать поиск."""
     )
 
 
@@ -468,7 +463,6 @@ async def admin_command(
 
 СОСТОЯНИЕ: РАБОТАЕТ
 ПОИСКОВАЯ СИСТЕМА: АКТИВНА
-УМНЫЙ ПОИСК: АКТИВЕН
 КАТЕГОРИЙ: {len(CATEGORIES)}
 
 АДМИНИСТРАТОР: ПОДТВЕРЖДЁН
@@ -504,9 +498,12 @@ async def handle_message(
     )
 
     try:
-        results, detected = await asyncio.to_thread(
-            smart_search,
+        detected = smart_detect(query)
+
+        results = await asyncio.to_thread(
+            perform_web_search,
             query,
+            detected,
         )
 
         if not results:
@@ -536,15 +533,15 @@ async def handle_message(
         count = 0
 
         for item in results[:5]:
-            raw_title = item.get("title") or "Без названия"
-            raw_description = (
+            raw_title = str(
+                item.get("title") or "Без названия"
+            )
+
+            raw_description = str(
                 item.get("body") or "Описание отсутствует."
             )
 
-            title = html.escape(raw_title[:150])
-            description = html.escape(raw_description[:260])
-
-            url = item.get("href", "")
+            url = str(item.get("href") or "")
             parsed_url = urlparse(url)
 
             if (
@@ -553,10 +550,13 @@ async def handle_message(
             ):
                 continue
 
-            count += 1
+            title = html.escape(raw_title[:150])
+            description = html.escape(raw_description[:220])
 
             safe_url = html.escape(url, quote=True)
             domain = html.escape(parsed_url.netloc)
+
+            count += 1
 
             response += (
                 f"<b>{count:02d} / "
@@ -573,7 +573,7 @@ async def handle_message(
 
         response += (
             "━━━━━━━━━━━━━━━━━━\n"
-            f"<i>Умный поиск · DuckDuckGo · {VERSION}</i>"
+            f"<i>Поиск: DuckDuckGo · {VERSION}</i>"
         )
 
         await status.edit_text(
@@ -583,7 +583,7 @@ async def handle_message(
         )
 
     except Exception:
-        logger.exception("Ошибка поиска")
+        logger.exception("Ошибка обработки поискового запроса")
 
         await status.edit_text(
             "Поиск временно недоступен.\n\n"
@@ -668,8 +668,9 @@ def main():
         )
     )
 
-    print(
-        f"Telegram Search Bot {VERSION} запущен."
+    logger.info(
+        "Telegram Search Bot %s запущен.",
+        VERSION,
     )
 
     application.run_polling()
