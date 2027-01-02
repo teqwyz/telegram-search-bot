@@ -193,18 +193,7 @@ def smart_detect(query):
 
 
 def build_smart_queries(query, detected):
-    queries = [normalize_query(query)]
-
-    if detected:
-        hint = CATEGORY_HINTS.get(detected[0])
-
-        if hint:
-            enhanced = f"{query} {hint}"
-
-            if enhanced.lower() != query.lower():
-                queries.append(enhanced)
-
-    return queries
+    return [normalize_query(query)]
 
 
 # =========================
@@ -356,81 +345,35 @@ def search_once(query, region="wt-wt", max_results=7):
 
 
 def perform_web_search(query, detected, max_results=7):
-    queries = build_smart_queries(
-        query,
-        detected,
-    )
+    try:
+        results = search_once(
+            normalize_query(query),
+            region="wt-wt",
+            max_results=max_results,
+        )
 
-    collected = []
-    seen_urls = set()
-    errors = []
+        collected = []
+        seen_urls = set()
 
-    for search_query in queries:
-        try:
-            results = search_once(
-                search_query,
-                max_results=max_results,
+        for item in results:
+            item = dict(item)
+
+            url = normalize_result_url(
+                item.get("href", "")
             )
 
-            for item in results:
-                item = dict(item)
+            if not url or url in seen_urls:
+                continue
 
-                url = normalize_result_url(
-                    item.get("href", "")
-                )
+            item["href"] = url
+            seen_urls.add(url)
+            collected.append(item)
 
-                if not url or url in seen_urls:
-                    continue
+        return collected[:max_results]
 
-                item["href"] = url
-                seen_urls.add(url)
-                collected.append(item)
-
-            if len(collected) >= max_results:
-                break
-
-        except Exception as error:
-            logger.warning(
-                "Ошибка поиска '%s': %s",
-                search_query,
-                error,
-            )
-            errors.append(error)
-
-    if not collected:
-        try:
-            results = search_once(
-                query,
-                region="us-en",
-                max_results=max_results,
-            )
-
-            for item in results:
-                item = dict(item)
-
-                url = normalize_result_url(
-                    item.get("href", "")
-                )
-
-                if not url or url in seen_urls:
-                    continue
-
-                item["href"] = url
-                seen_urls.add(url)
-                collected.append(item)
-
-        except Exception as error:
-            logger.exception(
-                "Повторный поиск не удался"
-            )
-            errors.append(error)
-
-    if not collected and errors:
-        raise RuntimeError(
-            "Все попытки поиска завершились ошибкой."
-        ) from errors[-1]
-
-    return collected[:max_results]
+    except Exception:
+        logger.exception("Ошибка поиска DuckDuckGo")
+        raise
 
 
 # =========================
