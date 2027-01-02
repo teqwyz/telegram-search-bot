@@ -39,7 +39,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v4"
+VERSION = "v3"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
