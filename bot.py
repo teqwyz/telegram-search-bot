@@ -8,7 +8,6 @@ import threading
 
 from urllib.parse import urlparse
 from ddgs import DDGS
-
 from flask import Flask
 
 from telegram import (
@@ -36,18 +35,21 @@ from telegram.ext import (
 # =========================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_ID = os.getenv("ADMIN_ID", "").strip()
+ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v2.2"
-ADMIN_USERNAME = "teqwyz_2027"
+VERSION = "v3"
+RELEASE_DATE = "2 января 2027"
 
-logging.basicConfig(
-    format="%(asctime)s | %(levelname)s | %(message)s",
-    level=logging.INFO,
-)
+CHANGELOG = [
+    "Добавлена система обновлений.",
+    "Добавлена команда /updates.",
+    "Обновлена информация о проекте.",
+    "Улучшена структура команд бота.",
+]
 
 logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO)
 
 
 # =========================
@@ -136,7 +138,6 @@ def contains_keyword(text, keyword):
         return keyword in text
 
     pattern = rf"(?<!\w){re.escape(keyword)}(?!\w)"
-
     return bool(re.search(pattern, text))
 
 
@@ -181,43 +182,47 @@ def perform_web_search(query):
 # КОМАНДА /START
 # =========================
 
-
-
 async def start_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
+    if not update.message:
+        return
+
     await update.message.reply_text(
-        f"Telegram Search Bot {VERSION}\n\n"
-        "Информация. Без лишнего шума.\n\n"
-        "Отправьте запрос — система найдёт "
-        "подходящие материалы в интернете.\n\n"
-        "Пять результатов.\n"
-        "Прямые ссылки.\n"
-        "Краткие описания."
+        f"""ТЕЛЕГРАМ ПОИСК {VERSION}
+
+Информация без границ.
+
+Поиск информации в интернете.
+Минималистичный интерфейс.
+Никаких лишних функций.
+
+Отправьте запрос.
+
+Пять результатов.
+Прямые ссылки.
+Краткие описания."""
     )
 
-    with open("wallpaper_durov.JPG", "rb") as photo:
-        await update.message.reply_photo(
-            photo=photo,
-            caption=(
-                "Простота — высшая форма совершенства.\n\n"
-                "Ничего лишнего. Только свобода, ясность "
-                "и пространство для собственных мыслей."
-            )
-        )
-
-    with open("wallpaper_search.JPG", "rb") as photo:
-        await update.message.reply_photo(
-            photo=photo,
-            caption=(
-                "Информация должна быть свободной.\n\n"
-                "Ищите без границ. Думайте самостоятельно. "
-                "Выбирайте сами."
-            )
-        )
-
-
+    for filename, caption in [
+        (
+            "wallpaper_durov.JPG",
+            "Простота — высшая форма совершенства.",
+        ),
+        (
+            "wallpaper_search.JPG",
+            "Информация должна быть доступна каждому.",
+        ),
+    ]:
+        try:
+            with open(filename, "rb") as photo:
+                await update.message.reply_photo(
+                    photo=photo,
+                    caption=caption,
+                )
+        except FileNotFoundError:
+            logger.warning("Файл не найден: %s", filename)
 
 
 # =========================
@@ -228,13 +233,16 @@ async def help_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
+    if not update.message:
+        return
+
     await update.message.reply_text(
-        f"""Telegram Search Bot {VERSION}
+        f"""ТЕЛЕГРАМ ПОИСК {VERSION}
 
 ВОЗМОЖНОСТИ
 
 Поиск информации в интернете.
-Определение категории запроса.
+Автоматическое определение категории.
 Пять результатов с описаниями и ссылками.
 
 КОМАНДЫ
@@ -242,8 +250,11 @@ async def help_command(
 /start — Запуск
 /help — Помощь
 /about — О проекте
+/updates — История обновлений
 
-Отправьте сообщение, чтобы начать поиск."""
+Отправьте запрос, чтобы начать поиск.
+
+Просто. Быстро. Свободно."""
     )
 
 
@@ -255,21 +266,61 @@ async def about_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
+    if not update.message:
+        return
+
     await update.message.reply_text(
-        f"""TELEGRAM SEARCH BOT {VERSION}
+        f"""ТЕЛЕГРАМ ПОИСК {VERSION}
 
 О ПРОЕКТЕ
 
-Информация должна быть доступной.
-Поиск — быстрым.
-Интерфейс — простым.
+Независимый поисковый инструмент
+с интерфейсом Telegram.
 
-Проект объединяет поиск информации в интернете с удобным интерфейсом Telegram.
+НАШИ ПРИНЦИПЫ
 
-Без лишних функций.
-Без лишнего шума.
+Свободный доступ к информации.
+Минимализм.
+Скорость.
+Удобство.
 
-Только поиск."""
+Технологии должны служить людям.
+
+Ничего лишнего.
+Только необходимое."""
+    )
+
+
+# =========================
+# КОМАНДА /UPDATES
+# =========================
+
+async def updates_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not update.message:
+        return
+
+    changes = "\n".join(
+        f"— {item}" for item in CHANGELOG
+    )
+
+    await update.message.reply_text(
+        f"""ТЕЛЕГРАМ ПОИСК
+
+ИНФОРМАЦИЯ ОБ ОБНОВЛЕНИИ
+
+ВЕРСИЯ: {VERSION}
+ДАТА: {RELEASE_DATE}
+
+ЧТО НОВОГО
+
+{changes}
+
+━━━━━━━━━━━━━━━━━━
+
+Простота. Скорость. Свобода."""
     )
 
 
@@ -281,15 +332,12 @@ async def admin_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    if not update.message:
+    if not update.message or not update.effective_user:
         return
 
-    user = update.effective_user
+    username = update.effective_user.username or ""
 
-    if (
-        not user
-        or (user.username or "").lower() != ADMIN_USERNAME
-    ):
+    if username.lower() != ADMIN_USERNAME.lower():
         await update.message.reply_text(
             "Доступ запрещён."
         )
@@ -300,19 +348,26 @@ async def admin_command(
             BotCommand("start", "Запуск"),
             BotCommand("help", "Помощь"),
             BotCommand("about", "О проекте"),
+            BotCommand("updates", "История обновлений"),
             BotCommand("admin", "Панель администратора"),
         ],
-        scope=BotCommandScopeChat(chat_id=user.id),
+        scope=BotCommandScopeChat(
+            chat_id=update.effective_chat.id
+        ),
     )
 
     await update.message.reply_text(
-        f"""TELEGRAM SEARCH BOT
-ПАНЕЛЬ АДМИНИСТРАТОРА
+        f"""ТЕЛЕГРАМ ПОИСК
 
-Версия: {VERSION}
-Состояние: Работает
-Поисковая система: Активна
-Категорий: {len(CATEGORIES)}
+ПАНЕЛЬ УПРАВЛЕНИЯ
+
+ВЕРСИЯ: {VERSION}
+
+СОСТОЯНИЕ: РАБОТАЕТ
+ПОИСКОВАЯ СИСТЕМА: АКТИВНА
+КАТЕГОРИЙ: {len(CATEGORIES)}
+
+АДМИНИСТРАТОР: ПОДТВЕРЖДЁН
 
 Все системы работают штатно."""
     )
@@ -366,27 +421,28 @@ async def handle_message(
         )
 
         response = (
-            "𝗧𝗘𝗟𝗘𝗚𝗥𝗔𝗠 𝗦𝗘𝗔𝗥𝗖𝗛\n"
+            "ТЕЛЕГРАМ ПОИСК\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
-            f"<b>Запрос</b>\n{html.escape(query)}\n\n"
-            f"<b>Категория</b>\n{html.escape(category)}\n\n"
+            f"<b>ЗАПРОС</b>\n"
+            f"{html.escape(query)}\n\n"
+            f"<b>КАТЕГОРИЯ</b>\n"
+            f"{html.escape(category)}\n\n"
             "━━━━━━━━━━━━━━━━━━\n"
-            "<b>РЕЗУЛЬТАТЫ</b>\n\n"
+            "<b>РЕЗУЛЬТАТЫ ПОИСКА</b>\n\n"
         )
 
         count = 0
 
         for item in results[:5]:
-            title = html.escape(
-                item.get("title") or "Без названия"
-            )
-
-            description = html.escape(
+            raw_title = item.get("title") or "Без названия"
+            raw_description = (
                 item.get("body") or "Описание отсутствует."
             )
 
-            url = item.get("href", "")
+            title = html.escape(raw_title[:150])
+            description = html.escape(raw_description[:260])
 
+            url = item.get("href", "")
             parsed_url = urlparse(url)
 
             if (
@@ -399,12 +455,6 @@ async def handle_message(
 
             safe_url = html.escape(url, quote=True)
             domain = html.escape(parsed_url.netloc)
-
-            if len(title) > 150:
-                title = title[:147] + "..."
-
-            if len(description) > 260:
-                description = description[:257] + "..."
 
             response += (
                 f"<b>{count:02d} / "
@@ -421,7 +471,7 @@ async def handle_message(
 
         response += (
             "━━━━━━━━━━━━━━━━━━\n"
-            f"<i>Поисковая система: DuckDuckGo · {VERSION}</i>"
+            f"<i>Поиск: DuckDuckGo · {VERSION}</i>"
         )
 
         await status.edit_text(
@@ -461,6 +511,7 @@ async def set_bot_commands(application: Application):
             BotCommand("start", "Запуск"),
             BotCommand("help", "Помощь"),
             BotCommand("about", "О проекте"),
+            BotCommand("updates", "История обновлений"),
         ],
         scope=BotCommandScopeDefault(),
     )
@@ -499,6 +550,10 @@ def main():
 
     application.add_handler(
         CommandHandler("about", about_command)
+    )
+
+    application.add_handler(
+        CommandHandler("updates", updates_command)
     )
 
     application.add_handler(
