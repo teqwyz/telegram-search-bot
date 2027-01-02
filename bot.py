@@ -494,26 +494,25 @@ async def handle_message(
 # =========================
 
 async def set_bot_commands(application: Application):
-    await application.bot.delete_my_commands(
-        scope=BotCommandScopeDefault()
-    )
+    commands = [
+        BotCommand("start", "Запуск"),
+        BotCommand("help", "Помощь"),
+        BotCommand("about", "О проекте"),
+        BotCommand("updates", "История обновлений"),
+    ]
 
-    await application.bot.delete_my_commands(
-        scope=BotCommandScopeAllPrivateChats()
-    )
-
-    await application.bot.delete_my_commands(
-        scope=BotCommandScopeAllGroupChats()
+    await application.bot.set_my_commands(
+        commands,
+        scope=BotCommandScopeDefault(),
     )
 
     await application.bot.set_my_commands(
-        [
-            BotCommand("start", "Запуск"),
-            BotCommand("help", "Помощь"),
-            BotCommand("about", "О проекте"),
-            BotCommand("updates", "История обновлений"),
-        ],
-        scope=BotCommandScopeDefault(),
+        commands,
+        scope=BotCommandScopeAllPrivateChats(),
+    )
+
+    await application.bot.delete_my_commands(
+        scope=BotCommandScopeAllGroupChats(),
     )
 
 
