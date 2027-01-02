@@ -1,4 +1,3 @@
-
 import os
 import re
 import html
@@ -46,7 +45,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
 
-VERSION = "v7"
+VERSION = "v3"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
@@ -140,16 +139,6 @@ CATEGORIES = {
 }
 
 
-CATEGORY_HINTS = {
-    "Музыка": "музыка альбомы исполнители",
-    "Видео": "видео фильмы трейлеры",
-    "Товары": "цены характеристики отзывы",
-    "Знания": "подробная информация объяснение",
-    "Карты": "адрес расположение карта",
-    "Новости": "последние актуальные новости",
-}
-
-
 # =========================
 # ОБРАБОТКА ЗАПРОСОВ
 # =========================
@@ -193,18 +182,9 @@ def smart_detect(query):
 
 
 def build_smart_queries(query, detected):
-    queries = [normalize_query(query)]
-
-    if detected:
-        hint = CATEGORY_HINTS.get(detected[0])
-
-        if hint:
-            enhanced = f"{query} {hint}"
-
-            if enhanced.lower() != query.lower():
-                queries.append(enhanced)
-
-    return queries
+    # Не добавляем к запросу искусственные слова:
+    # это может ухудшить релевантность результатов.
+    return [normalize_query(query)]
 
 
 # =========================
@@ -347,6 +327,7 @@ def search_once(
     query,
     region="ru-ru",
     max_results=7,
+    backend="auto",
 ):
     with DDGS(timeout=25) as search:
         results = search.text(
@@ -354,33 +335,54 @@ def search_once(
             region=region,
             safesearch="moderate",
             max_results=max_results,
-            backend="auto",
+            backend=backend,
         )
 
         return list(results or [])
 
 
 def perform_web_search(query, detected, max_results=7):
-    queries = build_smart_queries(
-        query,
-        detected,
-    )
+    query = normalize_query(query)
+
+    if not query:
+        return []
 
     collected = []
     seen_urls = set()
     errors = []
 
-    # Сначала ищем для русскоязычного региона,
-    # затем повторяем запрос для международного.
-    regions = ("ru-ru", "us-en")
+    # Пробуем разные источники поиска.
+    # Если один источник недоступен, переходим к следующему.
+    backends = (
+        "auto",
+        "bing",
+        "brave",
+        "duckduckgo",
+        "google",
+        "yandex",
+    )
 
-    for search_query in queries:
+    regions = (
+        "ru-ru",
+        "wt-wt",
+        "us-en",
+    )
+
+    for backend in backends:
         for region in regions:
             try:
+                logger.info(
+                    "Поиск: backend=%s, region=%s, query=%s",
+                    backend,
+                    region,
+                    query,
+                )
+
                 results = search_once(
-                    search_query,
+                    query,
                     region=region,
                     max_results=max_results,
+                    backend=backend,
                 )
 
                 for item in results:
@@ -398,25 +400,28 @@ def perform_web_search(query, detected, max_results=7):
                     collected.append(item)
 
                 if len(collected) >= max_results:
-                    break
+                    return collected[:max_results]
 
             except Exception as error:
-                logger.exception(
-                    "Ошибка поиска. Запрос: %s | Регион: %s",
-                    search_query,
+                logger.warning(
+                    "Источник %s недоступен в регионе %s: %s",
+                    backend,
                     region,
+                    error,
                 )
                 errors.append(error)
-
-        if len(collected) >= max_results:
-            break
 
     if collected:
         return collected[:max_results]
 
     if errors:
+        logger.exception(
+            "Не удалось выполнить поиск ни через один источник",
+            exc_info=errors[-1],
+        )
+
         raise RuntimeError(
-            "Все попытки поиска завершились ошибкой."
+            "Все поисковые источники завершились ошибкой."
         ) from errors[-1]
 
     return []
@@ -813,7 +818,6 @@ async def set_bot_commands(application: Application):
         BotCommand("updates", "История обновлений"),
     ]
 
-    # Удаляем старые списки команд.
     await application.bot.delete_my_commands(
         scope=BotCommandScopeDefault()
     )
@@ -826,7 +830,6 @@ async def set_bot_commands(application: Application):
         scope=BotCommandScopeAllGroupChats()
     )
 
-    # Устанавливаем актуальное меню.
     await application.bot.set_my_commands(
         commands,
         scope=BotCommandScopeDefault()
