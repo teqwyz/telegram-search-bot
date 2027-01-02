@@ -5,8 +5,9 @@ import html
 import asyncio
 import logging
 import threading
+import sqlite3
 
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs, unquote, urlunparse
 from ddgs import DDGS
 from flask import Flask
 
@@ -17,14 +18,18 @@ from telegram import (
     BotCommandScopeChat,
     BotCommandScopeAllPrivateChats,
     BotCommandScopeAllGroupChats,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
 )
 
 from telegram.constants import ParseMode
+from telegram.error import BadRequest, TelegramError
 
 from telegram.ext import (
     Application,
     CommandHandler,
     MessageHandler,
+    CallbackQueryHandler,
     ContextTypes,
     filters,
 )
@@ -37,20 +42,117 @@ from telegram.ext import (
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_USERNAME = "teqwyz_2027"
 PORT = int(os.getenv("PORT", "10000"))
+DB_PATH = os.getenv("DB_PATH", "bot_settings.db")
 
-VERSION = "v3"
+VERSION = "v4"
 RELEASE_DATE = "2 января 2027"
 
 CHANGELOG = [
-    "Добавлен интеллектуальный поиск.",
-    "Добавлено автоматическое определение категорий.",
-    "Добавлен альтернативный поиск при малом количестве результатов.",
-    "Добавлено удаление повторяющихся ссылок.",
-    "Обновлена система поиска.",
+    "Исправлена работа кнопок настроек.",
+    "Улучшена обработка ссылок Wikipedia.",
+    "Добавлена обработка ссылок DuckDuckGo.",
+    "Улучшена стабильность поисковой системы.",
+    "Сохранены пользовательские настройки.",
 ]
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s",
+)
+
 logger = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO)
+
+
+# =========================
+# БАЗА ДАННЫХ
+# =========================
+
+def get_db_connection():
+    connection = sqlite3.connect(
+        DB_PATH,
+        timeout=15,
+    )
+    connection.execute("PRAGMA busy_timeout = 15000")
+    return connection
+
+
+def init_database():
+    directory = os.path.dirname(DB_PATH)
+
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+
+    with get_db_connection() as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_settings (
+                user_id INTEGER PRIMARY KEY,
+                result_count INTEGER NOT NULL DEFAULT 5,
+                smart_search INTEGER NOT NULL DEFAULT 1
+            )
+            """
+        )
+        connection.commit()
+
+
+def get_user_settings(user_id):
+    with get_db_connection() as connection:
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO user_settings
+            (user_id, result_count, smart_search)
+            VALUES (?, 5, 1)
+            """,
+            (user_id,),
+        )
+
+        row = connection.execute(
+            """
+            SELECT result_count, smart_search
+            FROM user_settings
+            WHERE user_id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+
+    if row is None:
+        return {
+            "result_count": 5,
+            "smart_search": True,
+        }
+
+    return {
+        "result_count": int(row[0]),
+        "smart_search": bool(row[1]),
+    }
+
+
+def save_user_settings(user_id, result_count, smart_search):
+    with get_db_connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO user_settings
+            (user_id, result_count, smart_search)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                result_count = excluded.result_count,
+                smart_search = excluded.smart_search
+            """,
+            (
+                user_id,
+                result_count,
+                int(smart_search),
+            ),
+        )
+        connection.commit()
+
+
+def reset_user_settings(user_id):
+    save_user_settings(
+        user_id,
+        5,
+        True,
+    )
 
 
 # =========================
@@ -128,40 +230,14 @@ CATEGORIES = {
 
 
 # =========================
-# ПОДСКАЗКИ ДЛЯ ПОИСКА
-# =========================
-
-SEARCH_HINTS = {
-    "Музыка": "музыка исполнитель альбом",
-    "Видео": "видео фильм трейлер",
-    "Товары": "характеристики сравнение отзывы",
-    "Знания": "объяснение информация",
-    "Карты": "карта адрес расположение",
-    "Новости": "последние новости события",
-}
-
-
-# =========================
-# НОРМАЛИЗАЦИЯ ЗАПРОСА
+# ОПРЕДЕЛЕНИЕ КАТЕГОРИИ
 # =========================
 
 def normalize_query(query):
     query = query.strip()
     query = re.sub(r"\s+", " ", query)
-
-    query = (
-        query
-        .replace("“", '"')
-        .replace("”", '"')
-        .replace("’", "'")
-    )
-
     return query
 
-
-# =========================
-# ОПРЕДЕЛЕНИЕ КАТЕГОРИИ
-# =========================
 
 def contains_keyword(text, keyword):
     text = text.lower().strip()
@@ -175,7 +251,7 @@ def contains_keyword(text, keyword):
 
 
 def smart_detect(query):
-    query = query.lower()
+    query = normalize_query(query).lower()
     scores = {}
 
     for category, keywords in CATEGORIES.items():
@@ -185,7 +261,7 @@ def smart_detect(query):
             if contains_keyword(query, keyword):
                 score += 2 if " " in keyword else 1
 
-        if score > 0:
+        if score:
             scores[category] = score
 
     return sorted(
@@ -196,84 +272,400 @@ def smart_detect(query):
 
 
 # =========================
+# УМНОЕ УТОЧНЕНИЕ ЗАПРОСА
+# =========================
+
+CATEGORY_HINTS = {
+    "Музыка": "музыка альбомы исполнители",
+    "Видео": "видео фильмы трейлеры",
+    "Товары": "цены характеристики отзывы",
+    "Знания": "подробная информация объяснение",
+    "Карты": "адрес расположение карта",
+    "Новости": "последние актуальные новости",
+}
+
+
+def build_smart_queries(query, detected, smart_enabled=True):
+    queries = [normalize_query(query)]
+
+    if smart_enabled and detected:
+        hint = CATEGORY_HINTS.get(detected[0])
+
+        if hint:
+            enhanced = f"{query} {hint}"
+
+            if enhanced.lower() != query.lower():
+                queries.append(enhanced)
+
+    return queries
+
+
+# =========================
+# ОБРАБОТКА ССЫЛОК
+# =========================
+
+def normalize_result_url(url):
+    if not url:
+        return ""
+
+    url = str(url).strip()
+
+    try:
+        parsed = urlparse(url)
+
+        if parsed.scheme not in ("http", "https"):
+            return ""
+
+        # Раскрываем перенаправления DuckDuckGo
+        if parsed.hostname and (
+            parsed.hostname.endswith("duckduckgo.com")
+        ):
+            params = parse_qs(parsed.query)
+
+            redirected = (
+                params.get("uddg", [None])[0]
+                or params.get("rut", [None])[0]
+            )
+
+            if redirected:
+                url = unquote(redirected)
+                parsed = urlparse(url)
+
+        if parsed.scheme not in ("http", "https"):
+            return ""
+
+        if not parsed.hostname:
+            return ""
+
+        # Убираем фрагмент страницы, если он мешает ссылке
+        if parsed.hostname.endswith("wikipedia.org"):
+            path = unquote(parsed.path)
+
+            if path.startswith("/wiki/"):
+                url = urlunparse((
+                    parsed.scheme,
+                    parsed.netloc,
+                    parsed.path,
+                    "",
+                    parsed.query,
+                    "",
+                ))
+
+        return url
+
+    except Exception:
+        logger.warning("Не удалось обработать ссылку: %s", url)
+        return ""
+
+
+# =========================
 # ПОИСК В ИНТЕРНЕТЕ
 # =========================
 
-def perform_web_search(query, max_results=8):
-    with DDGS(timeout=18) as search:
+def search_once(query, region="wt-wt", max_results=5):
+    with DDGS(timeout=20) as search:
         results = search.text(
             query,
-            region="wt-wt",
+            region=region,
             safesearch="moderate",
             max_results=max_results,
         )
 
-        return list(results)
+        return list(results or [])
 
 
-# =========================
-# УДАЛЕНИЕ ПОВТОРНЫХ ССЫЛОК
-# =========================
+def perform_web_search(query, detected, settings):
+    result_limit = settings["result_count"]
 
-def remove_duplicates(results):
-    unique_results = []
+    queries = build_smart_queries(
+        query,
+        detected,
+        settings["smart_search"],
+    )
+
+    collected = []
     seen_urls = set()
+    errors = []
 
-    for item in results:
-        url = item.get("href", "")
+    for search_query in queries:
+        try:
+            results = search_once(
+                search_query,
+                max_results=result_limit,
+            )
 
-        if not url:
-            continue
+            for item in results:
+                item = dict(item)
 
-        normalized_url = url.rstrip("/").lower()
+                url = normalize_result_url(
+                    item.get("href", "")
+                )
 
-        if normalized_url in seen_urls:
-            continue
+                if not url or url in seen_urls:
+                    continue
 
-        seen_urls.add(normalized_url)
-        unique_results.append(item)
+                item["href"] = url
+                seen_urls.add(url)
+                collected.append(item)
 
-    return unique_results
+            if len(collected) >= result_limit:
+                break
+
+        except Exception as error:
+            logger.warning(
+                "Ошибка поиска '%s': %s",
+                search_query,
+                error,
+            )
+            errors.append(error)
+
+    if not collected:
+        try:
+            results = search_once(
+                query,
+                region="us-en",
+                max_results=result_limit,
+            )
+
+            for item in results:
+                item = dict(item)
+
+                url = normalize_result_url(
+                    item.get("href", "")
+                )
+
+                if not url or url in seen_urls:
+                    continue
+
+                item["href"] = url
+                seen_urls.add(url)
+                collected.append(item)
+
+        except Exception as error:
+            logger.exception(
+                "Повторная попытка поиска не удалась"
+            )
+            errors.append(error)
+
+    if not collected and errors:
+        raise RuntimeError(
+            "Все попытки поиска завершились ошибкой."
+        ) from errors[-1]
+
+    return collected[:result_limit]
 
 
 # =========================
-# УМНЫЙ ПОИСК
+# КЛАВИАТУРА НАСТРОЕК
 # =========================
 
-def smart_search(query):
-    query = normalize_query(query)
+def settings_keyboard(settings):
+    result_count = settings["result_count"]
+    smart_search = settings["smart_search"]
 
-    detected = smart_detect(query)
+    count_buttons = []
 
-    # Первый поиск — по исходному запросу.
-    results = perform_web_search(query)
+    for count in (3, 5, 10):
+        label = (
+            f"✓ {count}"
+            if count == result_count
+            else str(count)
+        )
 
-    results = remove_duplicates(results)
+        count_buttons.append(
+            InlineKeyboardButton(
+                label,
+                callback_data=f"settings:count:{count}",
+            )
+        )
 
-    # Если результатов мало, пробуем уточнённый запрос.
-    if len(results) < 3 and detected:
-        main_category = detected[0]
-        hint = SEARCH_HINTS.get(main_category)
+    smart_label = (
+        "Умный поиск: ВКЛЮЧЁН"
+        if smart_search
+        else "Умный поиск: ВЫКЛЮЧЕН"
+    )
 
-        if hint:
-            alternative_query = f"{query} {hint}"
+    keyboard = [
+        count_buttons,
+        [
+            InlineKeyboardButton(
+                smart_label,
+                callback_data="settings:smart",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "Сбросить настройки",
+                callback_data="settings:reset",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "Закрыть",
+                callback_data="settings:close",
+            )
+        ],
+    ]
 
-            if alternative_query.lower() != query.lower():
-                try:
-                    alternative_results = perform_web_search(
-                        alternative_query,
-                        max_results=5,
-                    )
+    return InlineKeyboardMarkup(keyboard)
 
-                    results.extend(alternative_results)
-                    results = remove_duplicates(results)
 
-                except Exception:
-                    logger.exception(
-                        "Ошибка альтернативного поиска"
-                    )
+def settings_text(settings):
+    smart_status = (
+        "Включён"
+        if settings["smart_search"]
+        else "Выключен"
+    )
 
-    return results[:5], detected
+    return f"""TELEGRAM SEARCH {VERSION}
+
+НАСТРОЙКИ
+
+Количество результатов: {settings["result_count"]}
+Умный поиск: {smart_status}
+
+Выбери нужные параметры ниже.
+
+Изменения сохраняются автоматически."""
+
+
+# =========================
+# КОМАНДА /SETTINGS
+# =========================
+
+async def settings_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not update.message or not update.effective_user:
+        return
+
+    try:
+        settings = await asyncio.to_thread(
+            get_user_settings,
+            update.effective_user.id,
+        )
+
+        await update.message.reply_text(
+            settings_text(settings),
+            reply_markup=settings_keyboard(settings),
+        )
+
+    except Exception:
+        logger.exception("Ошибка открытия настроек")
+
+        await update.message.reply_text(
+            "Не удалось открыть настройки. Попробуйте позже."
+        )
+
+
+# =========================
+# ОБРАБОТЧИК НАСТРОЕК
+# =========================
+
+async def settings_callback(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    query = update.callback_query
+
+    if not query:
+        return
+
+    data = query.data or ""
+
+    if not data.startswith("settings:"):
+        return
+
+    # Подтверждаем нажатие до обращения к базе
+    try:
+        await query.answer()
+    except TelegramError:
+        logger.exception("Не удалось подтвердить callback")
+
+    user_id = query.from_user.id
+
+    try:
+        settings = await asyncio.to_thread(
+            get_user_settings,
+            user_id,
+        )
+
+        if data == "settings:close":
+            await query.edit_message_text(
+                "Настройки закрыты."
+            )
+            return
+
+        if data.startswith("settings:count:"):
+            try:
+                count = int(data.split(":")[2])
+            except (ValueError, IndexError):
+                return
+
+            if count not in (3, 5, 10):
+                return
+
+            settings["result_count"] = count
+
+            await asyncio.to_thread(
+                save_user_settings,
+                user_id,
+                count,
+                settings["smart_search"],
+            )
+
+        elif data == "settings:smart":
+            settings["smart_search"] = not settings["smart_search"]
+
+            await asyncio.to_thread(
+                save_user_settings,
+                user_id,
+                settings["result_count"],
+                settings["smart_search"],
+            )
+
+        elif data == "settings:reset":
+            await asyncio.to_thread(
+                reset_user_settings,
+                user_id,
+            )
+
+        else:
+            return
+
+        settings = await asyncio.to_thread(
+            get_user_settings,
+            user_id,
+        )
+
+        await query.edit_message_text(
+            settings_text(settings),
+            reply_markup=settings_keyboard(settings),
+        )
+
+    except BadRequest as error:
+        if "Message is not modified" in str(error):
+            return
+
+        logger.exception(
+            "Telegram отклонил изменение настроек"
+        )
+
+    except Exception:
+        logger.exception(
+            "Ошибка обработчика настроек"
+        )
+
+        if query.message:
+            try:
+                await query.message.reply_text(
+                    "Не удалось изменить настройки. Попробуйте ещё раз."
+                )
+            except TelegramError:
+                logger.exception(
+                    "Не удалось отправить сообщение об ошибке"
+                )
 
 
 # =========================
@@ -288,19 +680,17 @@ async def start_command(
         return
 
     await update.message.reply_text(
-        f"""ТЕЛЕГРАМ ПОИСК {VERSION}
+        f"""TELEGRAM SEARCH {VERSION}
 
 Информация без границ.
 
-Поиск информации в интернете.
-Интеллектуальное определение категорий.
-Автоматическое уточнение запросов.
+Интеллектуальный поиск в интернете.
+Автоматическое определение категорий.
+Прямые ссылки и краткие описания.
 
-Отправьте запрос.
+Отправьте поисковый запрос.
 
-Пять результатов.
-Прямые ссылки.
-Краткие описания."""
+Просто. Быстро. Свободно."""
     )
 
     for filename, caption in [
@@ -319,6 +709,7 @@ async def start_command(
                     photo=photo,
                     caption=caption,
                 )
+
         except FileNotFoundError:
             logger.warning(
                 "Файл не найден: %s",
@@ -338,15 +729,14 @@ async def help_command(
         return
 
     await update.message.reply_text(
-        f"""ТЕЛЕГРАМ ПОИСК {VERSION}
+        f"""TELEGRAM SEARCH {VERSION}
 
 ВОЗМОЖНОСТИ
 
-Поиск информации в интернете.
+Интеллектуальный поиск.
 Автоматическое определение категории.
-Уточнение поисковых запросов.
-Удаление повторяющихся ссылок.
-Пять результатов с описаниями.
+Уточнение поискового запроса.
+До десяти результатов.
 
 КОМАНДЫ
 
@@ -354,10 +744,9 @@ async def help_command(
 /help — Помощь
 /about — О проекте
 /updates — История обновлений
+/settings — Настройки
 
-Отправьте запрос, чтобы начать поиск.
-
-Просто. Быстро. Свободно."""
+Отправьте запрос, чтобы начать поиск."""
     )
 
 
@@ -373,7 +762,7 @@ async def about_command(
         return
 
     await update.message.reply_text(
-        f"""ТЕЛЕГРАМ ПОИСК {VERSION}
+        f"""TELEGRAM SEARCH {VERSION}
 
 О ПРОЕКТЕ
 
@@ -410,7 +799,7 @@ async def updates_command(
     )
 
     await update.message.reply_text(
-        f"""ТЕЛЕГРАМ ПОИСК
+        f"""TELEGRAM SEARCH
 
 ИНФОРМАЦИЯ ОБ ОБНОВЛЕНИИ
 
@@ -452,6 +841,7 @@ async def admin_command(
             BotCommand("help", "Помощь"),
             BotCommand("about", "О проекте"),
             BotCommand("updates", "История обновлений"),
+            BotCommand("settings", "Настройки"),
             BotCommand("admin", "Панель администратора"),
         ],
         scope=BotCommandScopeChat(
@@ -460,7 +850,7 @@ async def admin_command(
     )
 
     await update.message.reply_text(
-        f"""ТЕЛЕГРАМ ПОИСК
+        f"""TELEGRAM SEARCH
 
 ПАНЕЛЬ УПРАВЛЕНИЯ
 
@@ -468,7 +858,6 @@ async def admin_command(
 
 СОСТОЯНИЕ: РАБОТАЕТ
 ПОИСКОВАЯ СИСТЕМА: АКТИВНА
-УМНЫЙ ПОИСК: АКТИВЕН
 КАТЕГОРИЙ: {len(CATEGORIES)}
 
 АДМИНИСТРАТОР: ПОДТВЕРЖДЁН
@@ -499,14 +888,25 @@ async def handle_message(
         )
         return
 
-    status = await update.message.reply_text(
-        "Анализирую запрос и выполняю поиск..."
-    )
+    user_id = update.effective_user.id
 
     try:
-        results, detected = await asyncio.to_thread(
-            smart_search,
+        settings = await asyncio.to_thread(
+            get_user_settings,
+            user_id,
+        )
+
+        status = await update.message.reply_text(
+            "Анализирую запрос и выполняю поиск..."
+        )
+
+        detected = smart_detect(query)
+
+        results = await asyncio.to_thread(
+            perform_web_search,
             query,
+            detected,
+            settings,
         )
 
         if not results:
@@ -523,40 +923,43 @@ async def handle_message(
         )
 
         response = (
-            "ТЕЛЕГРАМ ПОИСК\n"
+            "TELEGRAM SEARCH\n"
             "━━━━━━━━━━━━━━━━━━\n\n"
             f"<b>ЗАПРОС</b>\n"
             f"{html.escape(query)}\n\n"
             f"<b>КАТЕГОРИЯ</b>\n"
             f"{html.escape(category)}\n\n"
+            f"<b>РЕЗУЛЬТАТОВ: {len(results)}</b>\n\n"
             "━━━━━━━━━━━━━━━━━━\n"
             "<b>РЕЗУЛЬТАТЫ ПОИСКА</b>\n\n"
         )
 
         count = 0
 
-        for item in results[:5]:
-            raw_title = item.get("title") or "Без названия"
-            raw_description = (
+        for item in results[:settings["result_count"]]:
+            raw_title = str(
+                item.get("title") or "Без названия"
+            )
+
+            raw_description = str(
                 item.get("body") or "Описание отсутствует."
             )
 
-            title = html.escape(raw_title[:150])
-            description = html.escape(raw_description[:260])
+            url = normalize_result_url(
+                item.get("href", "")
+            )
 
-            url = item.get("href", "")
-            parsed_url = urlparse(url)
-
-            if (
-                parsed_url.scheme not in ("http", "https")
-                or not parsed_url.netloc
-            ):
+            if not url:
                 continue
 
-            count += 1
+            parsed_url = urlparse(url)
 
+            title = html.escape(raw_title[:150])
+            description = html.escape(raw_description[:220])
             safe_url = html.escape(url, quote=True)
             domain = html.escape(parsed_url.netloc)
+
+            count += 1
 
             response += (
                 f"<b>{count:02d} / "
@@ -567,13 +970,13 @@ async def handle_message(
 
         if count == 0:
             await status.edit_text(
-                "Не удалось получить ссылки на результаты."
+                "Не удалось получить корректные ссылки на результаты."
             )
             return
 
         response += (
             "━━━━━━━━━━━━━━━━━━\n"
-            f"<i>Умный поиск · DuckDuckGo · {VERSION}</i>"
+            f"<i>Поиск: DuckDuckGo · {VERSION}</i>"
         )
 
         await status.edit_text(
@@ -583,12 +986,17 @@ async def handle_message(
         )
 
     except Exception:
-        logger.exception("Ошибка поиска")
-
-        await status.edit_text(
-            "Поиск временно недоступен.\n\n"
-            "Попробуйте повторить запрос позже."
+        logger.exception(
+            "Ошибка обработки поискового запроса"
         )
+
+        try:
+            await update.message.reply_text(
+                "Поиск временно недоступен.\n\n"
+                "Попробуйте повторить запрос позже."
+            )
+        except TelegramError:
+            logger.exception("Не удалось отправить сообщение об ошибке")
 
 
 # =========================
@@ -601,6 +1009,7 @@ async def set_bot_commands(application: Application):
         BotCommand("help", "Помощь"),
         BotCommand("about", "О проекте"),
         BotCommand("updates", "История обновлений"),
+        BotCommand("settings", "Настройки"),
     ]
 
     await application.bot.set_my_commands(
@@ -619,6 +1028,20 @@ async def set_bot_commands(application: Application):
 
 
 # =========================
+# ОБРАБОТКА НЕОЖИДАННЫХ ОШИБОК
+# =========================
+
+async def error_handler(
+    update: object,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    logger.error(
+        "Необработанная ошибка при обработке обновления",
+        exc_info=context.error,
+    )
+
+
+# =========================
 # ЗАПУСК
 # =========================
 
@@ -628,6 +1051,8 @@ def main():
             "Токен бота не найден. "
             "Добавьте BOT_TOKEN в переменные окружения."
         )
+
+    init_database()
 
     threading.Thread(
         target=run_flask,
@@ -658,7 +1083,18 @@ def main():
     )
 
     application.add_handler(
+        CommandHandler("settings", settings_command)
+    )
+
+    application.add_handler(
         CommandHandler("admin", admin_command)
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(
+            settings_callback,
+            pattern=r"^settings:",
+        )
     )
 
     application.add_handler(
@@ -668,11 +1104,16 @@ def main():
         )
     )
 
-    print(
-        f"Telegram Search Bot {VERSION} запущен."
+    application.add_error_handler(error_handler)
+
+    logger.info(
+        "Telegram Search Bot %s запущен.",
+        VERSION,
     )
 
-    application.run_polling()
+    application.run_polling(
+        drop_pending_updates=True,
+    )
 
 
 if __name__ == "__main__":
